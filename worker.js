@@ -5,7 +5,7 @@ env.useBrowserCache=true;
 env.backends.onnx.wasm.wasmPaths=new URL('./vendor/',self.location.href).href;
 env.backends.onnx.wasm.numThreads=1;
 const MODELS=['nael239/tasme3-whisper-base-ar-quran-web','Mustanad/whisper-base-ar-quran-onnx','softmills/whisper-base-ar-quran-onnx'];
-let asr=null,loading=null;
+let asr=null,loading=null,warm=null;
 function post(m){self.postMessage(m)}
 async function load(){
   if(asr) return asr;
@@ -20,6 +20,7 @@ async function load(){
           else if(p.status==='ready') post({type:'progress',ready:true});
         }});
         post({type:'ready',model:id});
+        warm=asr(new Float32Array(16000),{language:'arabic',task:'transcribe'}).catch(()=>{}); // warm up so the first real judging is fast
         return asr;
       }catch(e){lastErr=e;post({type:'warn',text:'model '+id+' failed: '+(e&&e.message||e)})}
     }
@@ -34,6 +35,7 @@ self.onmessage=async ev=>{
     if(m.type==='load'){await load();}
     else if(m.type==='transcribe'){
       const a=await load();
+      if(warm)await warm;
       const t0=performance.now();
       const long=m.audio.length>16000*28;
       const out=await a(m.audio,{language:'arabic',task:'transcribe',max_new_tokens:200,...(long?{chunk_length_s:28,stride_length_s:4}:{})});

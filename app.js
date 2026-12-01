@@ -31,9 +31,10 @@ async function srcFor(url){
 }
 
 /* ---------- live announcements ---------- */
+let annT=null;
 function announce(text,assertive){
   const n=$(assertive?'#alert':'#live');n.textContent='';
-  setTimeout(()=>{n.textContent=text},60);
+  setTimeout(()=>{if(!assertive&&S.tab!=='tasmii'&&S.run)return;n.textContent=text;clearTimeout(annT);annT=setTimeout(()=>{n.textContent=''},8000)},60);
 }
 
 /* ---------- audio ---------- */
@@ -84,7 +85,8 @@ const COACH_TXT={
  en:{start:'Bismillah, let us begin',listening:'I am listening',correct:'Excellent, continue',correct2:'Well done, next verse',wrong1:'Stop, there is a mistake. Let us repeat the verse',wrong2:'Still a mistake, try once more',slow:'No worries, I will recite it slowly. Repeat after me',retest:'Now try it yourself',nohear:'I could not hear you well, try again',done:'Well done, session finished'}
 };
 let coachVoices=[];
-async function loadCoachIndex(){try{coachVoices=(await (await fetch('coach/index.json')).json()).voices||[]}catch(e){coachVoices=[]}}
+let coachIdxP=null;
+function loadCoachIndex(){return coachIdxP||(coachIdxP=(async()=>{try{coachVoices=(await (await fetch('coach/index.json')).json()).voices||[]}catch(e){coachVoices=[];coachIdxP=null}})())}
 function arVoice(){
   const vs=(window.speechSynthesis&&speechSynthesis.getVoices())||[];const want=lang()==='ar'?'ar':'en';
   const list=vs.filter(v=>v.lang&&v.lang.toLowerCase().startsWith(want));
@@ -299,7 +301,7 @@ function togglePause(){
     setStatus(t('st_paused'));
     if(settings.control==='voice')voiceResumeLoop(r);
   }else{
-    S.paused=false;$('#bPause').textContent=t('b_pause');
+    S.paused=false;$('#bPause').textContent=t('b_pause');setStatus(t('st_resuming'),true);
     try{speechSynthesis.resume()}catch(e){}
     if(pending&&A.paused)A.play().catch(()=>{});
     S.waiters.splice(0).forEach(f=>f());
@@ -319,12 +321,13 @@ onInterrupt=()=>{ // phone call or system paused the audio
 };
 
 async function startSession(queue){
-  await loadCoachIndex();
-  // unlock audio + speech in this user gesture
+  // unlock audio + speech in this user gesture; draw the session screen at once, load the rest after
   audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
   S.paused=false;
   const run={id:Date.now(),ended:false,act:null,queue,results:[]};S.run=run;
   renderSessionShell();
+  await loadCoachIndex();
+  if(run.ended||S.run!==run)return;
   setMediaSession();
   if(modelState!=='ready'){
     setStatus(t('st_loading_model'));
@@ -429,11 +432,12 @@ async function endSummary(run){
   const P=$('#panel-tasmii');
   const last=run.queue[run.queue.length-1];
   const canContinue=last&&run.queue.length&&Q[last[0]-1].a.length>last[1];
-  P.innerHTML=`<h2 id="sumHead" tabindex="-1">${t('sum_title')}</h2>
+  P.innerHTML=`<div class="row"><button id="sumCancel">${t('sum_cancel')}</button></div><h2 id="sumHead" tabindex="-1">${t('sum_title')}</h2>
   <div class="card"><p>${t('sum_verses',num(run.results.length))}<br>${t('sum_first',num(first))}</p>
   <h3>${t('sum_weak')}</h3>${weak.length?'<ul>'+weak.map(w=>`<li>${esc(sName(w.s))} ${t('verse')} ${num(w.a)}</li>`).join('')+'</ul>':`<p>${t('sum_none')}</p>`}
   <div class="row">${canContinue?`<button class="primary" id="sumCont">${t('continue_next')}</button>`:''}<button id="sumNew">${t('new_session')}</button><button id="sumClose">${t('close')}</button></div></div>`;
   $('#sumNew').onclick=renderTasmiiSetup;
+  $('#sumCancel').onclick=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&h.focus()};
   $('#sumClose').onclick=()=>{renderTasmiiSetup();const h=$('#panel-tasmii h2,#panel-tasmii h1');h&&(h.tabIndex=-1,h.focus())};
   if(canContinue)$('#sumCont').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n=Q[last[0]-1].a.length,cnt=settings.count||n,q=[];for(let a=last[1]+1;a<=Math.min(n,last[1]+cnt);a++)q.push([last[0],a]);startSession(q)};
   $('#sumHead').focus();
@@ -571,6 +575,22 @@ function setMediaSession(){
 }
 
 /* ---------- settings tab ---------- */
+function renderAbout(P){
+  const li=a=>a.map(x=>`<p>${esc(x)}</p>`).join('');
+  const guide=t('about_guide').map((g,i)=>`<section class="card" aria-labelledby="gd${i}"><h3 id="gd${i}">${esc(g[0])}</h3>${li(g[1])}</section>`).join('');
+  P.innerHTML=`
+  <div class="row"><button id="abBack">${t('about_back')}</button></div>
+  <h2 id="h-about" tabindex="-1">${t('about_title')}</h2>
+  <section class="card" aria-labelledby="ab1"><h3 id="ab1">${t('about_app_h')}</h3>${li(t('about_app'))}</section>
+  <section class="card" aria-labelledby="ab2"><h3 id="ab2">${t('about_dev_h')}</h3><p>${t('about_dev_label')}: <strong>${esc(t('about_dev_name'))}</strong></p></section>
+  <section class="card" aria-labelledby="ab3"><h3 id="ab3">${t('about_contact_h')}</h3>
+   <p><a href="https://github.com/MohammadAliKamal" target="_blank" rel="noopener">${t('about_github')}: github.com/MohammadAliKamal</a></p>
+   <p><a href="https://t.me/Dr_Mohammad_Kamal" target="_blank" rel="noopener">${t('about_telegram')}: t.me/Dr_Mohammad_Kamal</a></p></section>
+  <h2 id="ab4">${t('about_guide_h')}</h2>${guide}
+  <div class="row"><button id="abBack2">${t('about_back')}</button></div>`;
+  const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
+  $('#abBack').onclick=back;$('#abBack2').onclick=back;
+}
 function renderSettings(){
   const P=$('#panel-settings');
   const voices=coachVoices.map(v=>`<option value="${v.id}"${settings.coach===v.id?' selected':''}>${esc(lang()==='ar'?v.ar:v.en)}</option>`).join('');
@@ -579,22 +599,29 @@ function renderSettings(){
   const att=verses.reduce((n,[k,v])=>n+v.att,0),fails=verses.reduce((n,[k,v])=>n+v.fails,0);
   const topWords=Object.entries(stats.words).sort((a,b)=>b[1]-a[1]).slice(0,8);
   const weak=verses.filter(([k,v])=>v.fails>0).sort((a,b)=>b[1].fails-a[1].fails).slice(0,8);
+  if(S.about){renderAbout(P);return}
   P.innerHTML=`
   <h2 id="h-settings" tabindex="-1">${t('tab_settings')}</h2>
   <div class="card">
-   <label for="sLang">${t('s_lang')}</label><select id="sLang"><option value="auto"${settings.lang==='auto'?' selected':''}>${t('s_lang_auto')}</option><option value="ar"${settings.lang==='ar'?' selected':''}>العربية</option><option value="en"${settings.lang==='en'?' selected':''}>English</option></select>
+   <label for="sRec">${t('s_reciter')}</label><select id="sRec">${reciterOptions(settings.reciter)}</select>
+  </div>
+  <div class="card" role="group" aria-labelledby="h-effects"><h3 id="h-effects">${t('s_effects')}</h3>
    <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
    ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
    <div class="row"><button id="sTest">${t('s_coach_test')}</button></div>
    <label for="sCtl">${t('s_control')}</label><select id="sCtl"><option value="touch"${settings.control==='touch'?' selected':''}>${t('s_ctl_touch')}</option><option value="voice"${settings.control==='voice'?' selected':''}>${t('s_ctl_voice')}</option></select>
    <div class="small">${t('s_ctl_note')}</div>
-   <label for="sStrict">${t('s_strict')}</label><select id="sStrict">${['strict','normal','lenient'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
-   <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
-   <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
    <label for="sSnd">${t('s_sounds')}</label><select id="sSnd"><option value="1"${settings.sounds?' selected':''}>${t('s_on')}</option><option value="0"${settings.sounds?'':' selected'}>${t('s_off')}</option></select>
    <label for="sBtn">${t('s_btn')}</label><select id="sBtn"><option value="none"${settings.btn==='none'?' selected':''}>${t('s_btn_none')}</option>${Object.keys(BTN).map(k=>`<option value="${k}"${settings.btn===k?' selected':''}>${t('s_btn_'+k)}</option>`).join('')}</select>
    <label for="sVol">${t('s_vol')}</label><input type="range" id="sVol" min="0" max="100" step="5" value="${settings.vol}" aria-valuetext="${num(settings.vol)}٪">
-   <label for="sRec">${t('s_reciter')}</label><select id="sRec">${reciterOptions(settings.reciter)}</select>
+  </div>
+  <div class="card">
+   <label for="sLang">${t('s_lang')}</label><select id="sLang"><option value="auto"${settings.lang==='auto'?' selected':''}>${t('s_lang_auto')}</option><option value="ar"${settings.lang==='ar'?' selected':''}>العربية</option><option value="en"${settings.lang==='en'?' selected':''}>English</option></select>
+  </div>
+  <div class="card">
+   <label for="sStrict">${t('s_strict')}</label><select id="sStrict">${['strict','normal','lenient'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
+   <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
+   <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
   </div>
   <div class="card"><h3>${t('s_engine')}</h3><p class="small">${t('s_engine_note')}</p>
    <div class="row"><button id="sEngine">${t('s_engine_dl')}</button></div><div id="sEngSt" class="small" role="status"></div></div>
@@ -603,7 +630,9 @@ function renderSettings(){
    ${topWords.length?`<h3>${t('s_stats_words')}</h3><ul lang="ar">${topWords.map(([w,n])=>`<li>${t('s_stats_word_row',esc(w),num(n))}</li>`).join('')}</ul>`:''}
    ${weak.length?`<h3>${t('s_stats_verses')}</h3><ul>${weak.map(([k,v])=>{const [s,a]=k.split(':').map(Number);return `<li>${t('s_stats_verse_row',esc(sName(s)),num(a),num(v.fails))}</li>`}).join('')}</ul>`:''}`:`<p>${t('s_stats_none')}</p>`}
    <div class="row"><button class="danger" id="sReset">${t('s_stats_reset')}</button></div></div>
+  <div class="card"><div class="row"><button id="sAbout">${t('about_btn')}</button></div></div>
   <p class="small">${t('s_version')} ${num(VERSION)}</p>`;
+  $('#sAbout').onclick=()=>{S.about=true;renderSettings();const h=$('#h-about');h&&h.focus()};
   const on=(id,f)=>{const n=$(id);if(n)n.onchange=e=>{f(e.target.value);saveSettings()}};
   on('#sLang',v=>{settings.lang=v;applyLang();renderAll()});
   on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>settings.strict=v);
@@ -631,7 +660,9 @@ function renderAll(){
   renderQuran();renderSettings();
 }
 function showTab(name,focus){
-  S.tab=name;
+  if(name!=='tasmii'&&S.tab==='tasmii'&&S.run&&!S.paused)togglePause();
+  $('#live').textContent='';$('#alert').textContent='';
+  S.tab=name;S.about=false;
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
   for(const p of ['tasmii','quran','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
