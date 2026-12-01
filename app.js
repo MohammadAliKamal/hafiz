@@ -377,6 +377,11 @@ function badWordsText(j){
   const b=j.words.filter(w=>!w.ok);
   return b.map(w=>w.kind==='missing'?`${w.ref} (${t('w_missing')})`:`${w.ref} (${t('w_wrong')})`).join('، ');
 }
+function spokenErrors(j){
+  const bad=(j.words||[]).filter(w=>!w.ok),wr=bad.filter(w=>w.kind!=='missing').map(w=>w.ref),ms=bad.filter(w=>w.kind==='missing').map(w=>w.ref);
+  const part=(k,a)=>a.length?t(k)+': '+a.slice(0,4).join('، ')+(a.length>4?'':''):'';
+  return [part('say_wrong',wr),part('say_missing',ms)].filter(Boolean).join('. ');
+}
 async function doVerse(run,s,a,i,total){
   const ref=Q[s-1].a[a-1];
   $('#sessHead').textContent=t('session_head',sName(s),num(a),num(i+1),num(total));
@@ -408,7 +413,7 @@ async function doVerse(run,s,a,i,total){
     const bw=r.words&&r.words.length?badWordsText(r):'';
     setStatus(t('st_wrong')+(bw?': '+bw:''),true);
     await coachSay(fails===1?'wrong1':'wrong2',false);
-    if(bw)announce(t('st_wrong')+': '+bw);
+    if(bw){const sp=spokenErrors(r);if(settings.coach==='off')announce(t('st_wrong')+': '+bw);else if(sp)await ttsSay(sp)}
     if(slowed){break} // after the slow round we continue anyway; it stays marked weak
     if(fails>=3){slowed=true;await coachSay('slow',true)}
   }
@@ -426,8 +431,9 @@ async function endSummary(run){
   P.innerHTML=`<h2 id="sumHead" tabindex="-1">${t('sum_title')}</h2>
   <div class="card"><p>${t('sum_verses',num(run.results.length))}<br>${t('sum_first',num(first))}</p>
   <h3>${t('sum_weak')}</h3>${weak.length?'<ul>'+weak.map(w=>`<li>${esc(sName(w.s))} ${t('verse')} ${num(w.a)}</li>`).join('')+'</ul>':`<p>${t('sum_none')}</p>`}
-  <div class="row">${canContinue?`<button class="primary" id="sumCont">${t('continue_next')}</button>`:''}<button id="sumNew">${t('new_session')}</button></div></div>`;
+  <div class="row">${canContinue?`<button class="primary" id="sumCont">${t('continue_next')}</button>`:''}<button id="sumNew">${t('new_session')}</button><button id="sumClose">${t('close')}</button></div></div>`;
   $('#sumNew').onclick=renderTasmiiSetup;
+  $('#sumClose').onclick=()=>{renderTasmiiSetup();const h=$('#panel-tasmii h2,#panel-tasmii h1');h&&(h.tabIndex=-1,h.focus())};
   if(canContinue)$('#sumCont').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n=Q[last[0]-1].a.length,cnt=settings.count||n,q=[];for(let a=last[1]+1;a<=Math.min(n,last[1]+cnt);a++)q.push([last[0],a]);startSession(q)};
   $('#sumHead').focus();
   await coachSay('done',false);
