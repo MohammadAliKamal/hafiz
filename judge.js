@@ -13,6 +13,8 @@ export function lev(a,b){
 }
 export function sim(a,b){const L=Math.max(a.length,b.length);return L?1-lev(a,b)/L:1;}
 export const STRICT={strict:0.9,normal:0.75,lenient:0.6};
+// Levels: weak(lenient) forgives small slips, medium(normal) is the standard, strong(strict) tolerates no wrong, missing or extra word.
+const ALLOW=(level,m)=>level==='lenient'?{bad:m>=12?2:(m>=5?1:0),extra:2}:level==='strict'?{bad:0,extra:0}:{bad:0,extra:1};
 // Align reference words to heard words. Returns per-ref-word status.
 export function judge(refText,heardText,level='normal'){
   const thr=STRICT[level]||0.75;
@@ -35,8 +37,8 @@ export function judge(refText,heardText,level='normal'){
     else{extra++;j--;}
   }
   const bad=words.filter(w=>!w.ok).length;
-  const allowBad = level==='lenient'&&m>=6?1:0;
-  const correct = n>0 && bad<=allowBad && extra<=1;
+  const al=ALLOW(level,m);
+  const correct = n>0 && bad<=al.bad && extra<=al.extra;
   return {correct,words,extra,bad,refWords:R,heardWords:H,score:m?1-bad/m:0};
 }
 // Voice commands (only used when the heard text is short)

@@ -105,7 +105,7 @@ async function coachSay(key,showEl){
   if(showEl)setStatus(txt,true);
   const c=settings.coach;
   if(c==='off'){announce(txt);return}
-  const rec=coachVoices.find(v=>v.id===c);
+  const rec=coachVoices.find(v=>v.id===(settings.strict==='strict'&&coachVoices.find(x=>x.id==='m')?'m':c)); // strong level: always the male coach voice
   if(rec&&lang()==='ar'){
     const r=await playSrc(`coach/${rec.id}_${key}.mp3`,1);
     if(r!=='error')return;
@@ -605,6 +605,10 @@ function renderSettings(){
   <div class="card">
    <label for="sRec">${t('s_reciter')}</label><select id="sRec">${reciterOptions(settings.reciter)}</select>
   </div>
+  <div class="card">
+   <label for="sStrict">${t('s_strict')}</label><select id="sStrict" aria-describedby="sStrictNote">${['lenient','normal','strict'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
+   <p class="small" id="sStrictNote">${t('s_levels_note')}</p>
+  </div>
   <div class="card" role="group" aria-labelledby="h-effects"><h3 id="h-effects">${t('s_effects')}</h3>
    <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
    ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
@@ -619,7 +623,6 @@ function renderSettings(){
    <label for="sLang">${t('s_lang')}</label><select id="sLang"><option value="auto"${settings.lang==='auto'?' selected':''}>${t('s_lang_auto')}</option><option value="ar"${settings.lang==='ar'?' selected':''}>العربية</option><option value="en"${settings.lang==='en'?' selected':''}>English</option></select>
   </div>
   <div class="card">
-   <label for="sStrict">${t('s_strict')}</label><select id="sStrict">${['strict','normal','lenient'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
    <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
    <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
   </div>
