@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d3e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="حافظ">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>حافظ</title>
+</head>
+<body>
+<a class="skip" href="#main" id="skipLink">تخطي إلى المحتوى</a>
+<header class="top"><h1 id="appTitle">حافظ</h1></header>
+<div id="live" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="alert" class="sr" role="alert" aria-live="assertive" aria-atomic="true"></div>
+<main id="main" tabindex="-1">
+  <section id="panel-tasmii" role="tabpanel" aria-labelledby="tab-tasmii"></section>
+  <section id="panel-quran" role="tabpanel" aria-labelledby="tab-quran" hidden></section>
+  <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden></section>
+</main>
+<nav class="tabs" role="tablist" aria-label="الأقسام" id="tabs">
+  <button role="tab" id="tab-tasmii" aria-controls="panel-tasmii" aria-selected="true" data-tab="tasmii"></button>
+  <button role="tab" id="tab-quran" aria-controls="panel-quran" aria-selected="false" tabindex="-1" data-tab="quran"></button>
+  <button role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-tab="settings"></button>
+</nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>

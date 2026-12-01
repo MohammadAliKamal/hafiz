@@ -1,0 +1,650 @@
+import {T,RECITERS,DIGITS} from './i18n.js';
+import {judge,matchCommand,norm} from './judge.js';
+
+export const VERSION=1;
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad3=n=>String(n).padStart(3,'0');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- settings & stats ---------- */
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1};
+let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
+const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
+let stats=JSON.parse(localStorage.getItem('hafiz.stats')||'{"verses":{},"words":{},"sessions":[]}');
+const saveStats=()=>localStorage.setItem('hafiz.stats',JSON.stringify(stats));
+const lang=()=>settings.lang==='auto'?((navigator.language||'ar').toLowerCase().startsWith('en')?'en':'ar'):settings.lang;
+const t=(k,...a)=>{const v=(T[lang()][k]!==undefined?T[lang()][k]:T.ar[k]);return typeof v==='function'?v(...a):v};
+const num=n=>lang()==='ar'?DIGITS(n):String(n);
+
+/* ---------- data ---------- */
+let Q=null;
+async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json()}return Q}
+const sName=s=>lang()==='ar'?Q[s-1].ar:Q[s-1].en;
+const audioUrl=(rec,s,a)=>`https://everyayah.com/data/${rec}/${pad3(s)}${pad3(a)}.mp3`;
+const AUDIO_CACHE='hafiz-audio';
+let blobUrl=null;
+async function srcFor(url){
+  try{const c=await caches.open(AUDIO_CACHE);const r=await c.match(url);
+    if(r){const b=await r.blob();if(blobUrl)URL.revokeObjectURL(blobUrl);blobUrl=URL.createObjectURL(new Blob([b],{type:'audio/mpeg'}));return blobUrl}}catch(e){}
+  return url;
+}
+
+/* ---------- live announcements ---------- */
+function announce(text,assertive){
+  const n=$(assertive?'#alert':'#live');n.textContent='';
+  setTimeout(()=>{n.textContent=text},60);
+}
+
+/* ---------- audio ---------- */
+const A=new Audio();A.preload='auto';A.setAttribute('playsinline','');
+let pending=null,userPaused=false,onInterrupt=null;
+function stopAudio(){userPaused=true;try{A.pause()}catch(e){}userPaused=false;if(pending){const p=pending;pending=null;p.res('aborted')}}
+function playSrc(src,rate=1){
+  stopAudio();
+  return new Promise(res=>{
+    pending={res};
+    A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
+    A.preservesPitch=true;A.webkitPreservesPitch=true;
+    A.onended=()=>{if(pending){pending=null;res('ended')}};
+    A.onerror=()=>{if(pending){pending=null;res('error')}};
+    const p=A.play();if(p&&p.catch)p.catch(()=>{if(pending){pending=null;res('error')}});
+  });
+}
+A.addEventListener('pause',()=>{
+  if(userPaused||!pending||A.ended)return;
+  if(A.duration&&A.currentTime>=A.duration-0.08)return;
+  if(onInterrupt)onInterrupt(); // e.g. phone call
+});
+let ac=null;
+function audioCtx(){if(!ac){const C=window.AudioContext||window.webkitAudioContext;ac=new C()}if(ac.state==='suspended')ac.resume();return ac}
+function tone(freq,dur,delay=0,vol=0.1,force){
+  if(!settings.sounds&&!force)return;
+  vol=vol*(settings.vol/40);
+  try{const c=audioCtx(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=freq;
+    const t0=c.currentTime+delay;g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(vol,t0+0.02);g.gain.linearRampToValueAtTime(0,t0+dur);
+    o.connect(g);g.connect(c.destination);o.start(t0);o.stop(t0+dur+0.05)}catch(e){}
+}
+const BTN={
+ drop:[[520,0.07,0],[390,0.09,0.05]],
+ pop:[[600,0.05,0]],
+ bell:[[880,0.18,0]],
+ wood:[[300,0.05,0],[250,0.06,0.04]],
+ chime:[[660,0.08,0],[880,0.12,0.07]],
+ soft:[[440,0.12,0]],
+ low:[[220,0.12,0]],
+};
+function btnSound(id,force){const r=BTN[id||settings.btn];if(!r)return;for(const [f,d,dl] of r)tone(f,d,dl,0.07,force)}
+document.addEventListener('click',e=>{if(e.target.closest('button')&&settings.btn!=='none')btnSound()},true);
+const earcon={listen:()=>tone(660,0.12),ok:()=>{tone(523,0.12);tone(784,0.2,0.13)},bad:()=>{tone(260,0.28,0,0.12)},done:()=>{tone(523,0.12);tone(659,0.12,0.13);tone(784,0.25,0.26)}};
+
+/* ---------- coach voice ---------- */
+const COACH_TXT={
+ ar:{start:'بسم الله، نبدأ',listening:'أنا أسمعك',correct:'ممتاز، كمل',correct2:'أحسنت، الآية اللي بعدها',wrong1:'وقف، عندك غلط. نعيد الآية',wrong2:'لسا فيها غلط، جرب مرة ثانية',slow:'ما عليك، بسمعك الآية ببطء. رددها وراي',retest:'الحين جربها بنفسك',nohear:'ما سمعتك زين، عيد',done:'ما شاء الله، خلصنا الجلسة'},
+ en:{start:'Bismillah, let us begin',listening:'I am listening',correct:'Excellent, continue',correct2:'Well done, next verse',wrong1:'Stop, there is a mistake. Let us repeat the verse',wrong2:'Still a mistake, try once more',slow:'No worries, I will recite it slowly. Repeat after me',retest:'Now try it yourself',nohear:'I could not hear you well, try again',done:'Well done, session finished'}
+};
+let coachVoices=[];
+async function loadCoachIndex(){try{coachVoices=(await (await fetch('coach/index.json')).json()).voices||[]}catch(e){coachVoices=[]}}
+function arVoice(){
+  const vs=(window.speechSynthesis&&speechSynthesis.getVoices())||[];const want=lang()==='ar'?'ar':'en';
+  const list=vs.filter(v=>v.lang&&v.lang.toLowerCase().startsWith(want));
+  return list.find(v=>v.name===settings.deviceVoice)||list[0]||null;
+}
+function ttsSay(text){
+  return new Promise(res=>{
+    try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();
+      const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=0.95;
+      let done=false;const fin=()=>{if(!done){done=true;res()}};u.onend=fin;u.onerror=fin;setTimeout(fin,9000);speechSynthesis.speak(u)}catch(e){res()}
+  });
+}
+async function coachSay(key,showEl){
+  const txt=COACH_TXT[lang()][key];
+  if(showEl)setStatus(txt,true);
+  const c=settings.coach;
+  if(c==='off'){announce(txt);return}
+  const rec=coachVoices.find(v=>v.id===c);
+  if(rec&&lang()==='ar'){
+    const r=await playSrc(`coach/${rec.id}_${key}.mp3`,1);
+    if(r!=='error')return;
+  }
+  await ttsSay(txt);
+}
+
+/* ---------- model client ---------- */
+let W=null,modelState='idle',modelPct=0,modelWaiters=[],reqs=new Map(),reqId=0,lastPctSaid=-1;
+const modelListeners=new Set();
+function startWorker(){
+  if(W)return;
+  try{W=new Worker('worker.js',{type:'module'})}catch(e){modelState='error';return}
+  W.onmessage=ev=>{
+    const m=ev.data;
+    if(m.type==='progress'){
+      if(m.total){modelPct=Math.max(modelPct,Math.min(99,Math.floor(100*m.loaded/m.total)));
+        if(modelPct>=lastPctSaid+10){lastPctSaid=modelPct-modelPct%10;announce(t('st_model_pct',num(modelPct)))}}
+      modelListeners.forEach(f=>f());
+    }else if(m.type==='ready'){modelState='ready';modelPct=100;localStorage.setItem('hafiz.model','1');modelWaiters.splice(0).forEach(w=>w.res());modelListeners.forEach(f=>f())}
+    else if(m.type==='result'){const r=reqs.get(m.id);reqs.delete(m.id);r&&r.res(m)}
+    else if(m.type==='error'){
+      if(m.id!==undefined&&reqs.has(m.id)){const r=reqs.get(m.id);reqs.delete(m.id);r.rej(new Error(m.text))}
+      else{modelState='error';modelWaiters.splice(0).forEach(w=>w.rej(new Error(m.text)));modelListeners.forEach(f=>f())}
+    }
+  };
+  W.onerror=e=>{console.log('worker error',e.message,e.filename,e.lineno);modelState='error';modelWaiters.splice(0).forEach(w=>w.rej(new Error('worker')));modelListeners.forEach(f=>f())};
+}
+function ensureModel(){
+  startWorker();
+  if(modelState==='ready')return Promise.resolve();
+  if(modelState==='error')modelState='idle';
+  return new Promise((res,rej)=>{
+    modelWaiters.push({res,rej});
+    if(modelState!=='loading'){modelState='loading';lastPctSaid=-1;W.postMessage({type:'load'})}
+  });
+}
+async function transcribe(audio){
+  await ensureModel();
+  return new Promise((res,rej)=>{const id=++reqId;reqs.set(id,{res,rej});W.postMessage({type:'transcribe',id,audio},[audio.buffer])});
+}
+
+/* ---------- microphone capture with silence detection ---------- */
+let cap=null;
+function resample(buf,sr){
+  if(sr===16000)return buf;
+  const ratio=sr/16000,n=Math.floor(buf.length/ratio),out=new Float32Array(n);
+  for(let i=0;i<n;i++){const a=Math.floor(i*ratio),b=Math.min(buf.length,Math.floor((i+1)*ratio));let s=0;for(let k=a;k<b;k++)s+=buf[k];out[i]=s/Math.max(1,b-a)}
+  return out;
+}
+async function capture({silence=settings.silence,maxSec=45,waitSec=10}={}){
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){return {err:'mic'}}
+  const C=window.AudioContext||window.webkitAudioContext;const ctx=new C();if(ctx.state==='suspended')try{await ctx.resume()}catch(e){}
+  const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),mute=ctx.createGain();mute.gain.value=0;
+  src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+  const sr=ctx.sampleRate,chunks=[];let tt=0,voicedAt=-1,lastVoice=0,floor=1;
+  return new Promise(res=>{
+    let done=false;
+    const finish=reason=>{
+      if(done)return;done=true;cap=null;
+      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}
+      if(reason==='paused'||reason==='act')return res({paused:reason==='paused',act:reason==='act'});
+      const total=chunks.reduce((n,c)=>n+c.length,0),all=new Float32Array(total);let o=0;for(const c of chunks){all.set(c,o);o+=c.length}
+      if(voicedAt<0)return res({voiced:false,reason});
+      const a=Math.max(0,Math.floor((voicedAt-0.3)*sr)),b=Math.min(total,Math.floor((lastVoice+0.5)*sr));
+      res({voiced:true,reason,audio:resample(all.subarray(a,b),sr)});
+    };
+    proc.onaudioprocess=e=>{
+      const d=e.inputBuffer.getChannelData(0);chunks.push(new Float32Array(d));
+      let s=0;for(let i=0;i<d.length;i++)s+=d[i]*d[i];const rms=Math.sqrt(s/d.length);
+      tt+=d.length/sr;
+      if(tt<0.5)floor=Math.min(floor,rms);
+      const thr=Math.max(0.015,Math.min(floor,0.03)*2.5);
+      if(rms>thr){if(voicedAt<0)voicedAt=tt;lastVoice=tt}
+      if(voicedAt>=0&&tt-lastVoice>silence&&lastVoice-voicedAt>0.4)finish('silence');
+      else if(voicedAt<0&&tt>waitSec)finish('nospeech');
+      else if(tt>maxSec)finish('max');
+    };
+    cap={stop:r=>finish(r||'manual')};
+  });
+}
+
+/* ---------- state ---------- */
+const S={tab:'tasmii',paused:false,waiters:[],run:null,q:null};
+function stateOf(text){
+  const m=[['st_listen_reciter','reciter'],['st_your_turn','turn'],['st_recording','turn'],['st_judging','judging'],['st_correct','ok'],['st_wrong','bad'],['st_slow','slow'],['st_retest','turn'],['st_nohear','bad'],['st_paused','paused'],['st_next','ok']];
+  for(const [k,v] of m){for(const l of ['ar','en']){if(text.startsWith(T[l][k]))return v}}
+  for(const v of Object.values(COACH_TXT))for(const [k,x] of Object.entries(v))if(text===x)return k.startsWith('correct')||k==='done'||k==='start'?'ok':k.startsWith('wrong')||k==='nohear'?'bad':k==='slow'?'slow':'turn';
+  return '';
+}
+let lastState='';
+function setStatus(text,silent){
+  const n=$('#sessStatus');if(n){n.textContent=text;const st=stateOf(text)||lastState;lastState=st;n.dataset.state=st}
+  if(!silent&&settings.coach==='off')announce(text);
+}
+const gate=async run=>{while(S.paused&&!run.ended)await new Promise(r=>S.waiters.push(r))};
+
+/* ---------- tasmii (recitation) ---------- */
+const key=(s,a)=>`${s}:${a}`;
+const DAY=86400000,STEPS=[1,3,7,14,30];
+function recordVerse(s,a,firstTry,words){
+  const k=key(s,a),v=stats.verses[k]||{att:0,fails:0,ok:0,step:0,due:0};
+  v.att++;v.last=Date.now();
+  if(firstTry){v.ok++;v.step=Math.min(v.step+1,STEPS.length-1);v.due=Date.now()+STEPS[v.step]*DAY}
+  else{v.step=0;v.due=Date.now()+DAY}
+  stats.verses[k]=v;saveStats();
+}
+function recordFail(s,a,words){
+  const k=key(s,a),v=stats.verses[k]||{att:0,fails:0,ok:0,step:0,due:0};
+  v.fails++;stats.verses[k]=v;
+  for(const w of words)if(!w.ok){stats.words[w.ref]=(stats.words[w.ref]||0)+1}
+  saveStats();
+}
+const dueList=()=>Object.entries(stats.verses).filter(([k,v])=>v.due&&v.due<=Date.now()).map(([k])=>k.split(':').map(Number)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+
+function surahOptions(sel){return Q.map(s=>`<option value="${s.n}"${s.n===sel?' selected':''}>${num(s.n)}. ${esc(lang()==='ar'?s.ar:s.en)}</option>`).join('')}
+function reciterOptions(sel){return RECITERS.map(r=>`<option value="${r[0]}"${r[0]===sel?' selected':''}>${esc(lang()==='ar'?r[1]:r[2])}</option>`).join('')}
+function verseOptions(s,sel){let h='';for(let i=1;i<=Q[s-1].a.length;i++)h+=`<option value="${i}"${i===sel?' selected':''}>${num(i)}</option>`;return h}
+function countOptions(sel,s){const opts=[3,5,7,10,15,20];let h=opts.map(n=>`<option value="${n}"${n===sel?' selected':''}>${num(n)}</option>`).join('');return h+`<option value="0"${sel===0?' selected':''}>${t('all_surah')}</option>`}
+
+function renderTasmiiSetup(){
+  const P=$('#panel-tasmii');
+  const due=dueList().length;
+  P.innerHTML=`
+  <h2 id="h-tasmii" tabindex="-1">${t('tab_tasmii')}</h2>
+  <div class="card">
+   <label for="tSurah">${t('surah')}</label><select id="tSurah">${surahOptions(settings.surah)}</select>
+   <label for="tFrom">${t('from_verse')}</label><select id="tFrom">${verseOptions(settings.surah,settings.from)}</select>
+   <label for="tCount">${t('per_session')}</label><select id="tCount">${countOptions(settings.count)}</select>
+   <label for="tRec">${t('reciter')}</label><select id="tRec">${reciterOptions(settings.reciter)}</select>
+   <div class="row"><button class="primary" id="tStart">${t('start')}</button></div>
+   <div class="row"><button id="tReview" ${due?'':'disabled'}>${due?t('review_n',num(due)):t('review_none')}</button></div>
+   <div id="tModel" class="small" aria-live="off"></div>
+  </div>`;
+  $('#tSurah').onchange=e=>{settings.surah=+e.target.value;settings.from=1;saveSettings();$('#tFrom').innerHTML=verseOptions(settings.surah,1)};
+  $('#tFrom').onchange=e=>{settings.from=+e.target.value;saveSettings()};
+  $('#tCount').onchange=e=>{settings.count=+e.target.value;saveSettings()};
+  $('#tRec').onchange=e=>{settings.reciter=e.target.value;saveSettings()};
+  $('#tStart').onclick=()=>{
+    const s=settings.surah,n=Q[s-1].a.length,from=Math.min(settings.from,n),cnt=settings.count||n;
+    const queue=[];for(let a=from;a<Math.min(n,from+cnt-1)+1;a++)queue.push([s,a]);
+    startSession(queue);
+  };
+  $('#tReview').onclick=()=>{const l=dueList().slice(0,settings.count||20);if(l.length)startSession(l)};
+  updateModelNote();
+}
+function updateModelNote(){
+  const n=$('#tModel');if(!n)return;
+  n.textContent=modelState==='ready'?t('st_model_ready'):modelState==='loading'?t('st_model_pct',num(modelPct)):'';
+}
+modelListeners.add(updateModelNote);
+
+function renderSessionShell(){
+  const P=$('#panel-tasmii');
+  P.innerHTML=`
+  <h2 id="sessHead" tabindex="-1"></h2>
+  <div class="card">
+   <div id="sessStatus" class="status"></div>
+   <div id="sessVerse" class="verse${settings.hide?' hidden-text':''}" lang="ar" dir="rtl"></div>
+   <div id="sessWords" class="words" aria-label="${t('words_title')}"></div>
+   <div class="row">
+     <button id="bStopRec" class="primary" hidden>${t('b_stopRec')}</button>
+     <button id="bRepeat">${t('b_repeat')}</button>
+     <button id="bNext">${t('b_next')}</button>
+     <button id="bPause">${t('b_pause')}</button>
+     <button id="bHide">${settings.hide?t('b_show'):t('b_hide')}</button>
+     <button id="bEnd" class="danger">${t('b_end')}</button>
+   </div>
+   <div class="small" id="sessAttempt"></div>
+  </div>`;
+  $('#bStopRec').onclick=()=>{if(cap)cap.stop('manual')};
+  $('#bRepeat').onclick=()=>act('repeat');
+  $('#bNext').onclick=()=>act('next');
+  $('#bPause').onclick=()=>togglePause();
+  $('#bEnd').onclick=()=>act('end');
+  $('#bHide').onclick=()=>{settings.hide=!settings.hide;saveSettings();$('#sessVerse').classList.toggle('hidden-text',settings.hide);$('#bHide').textContent=settings.hide?t('b_show'):t('b_hide')};
+}
+function act(a){
+  const r=S.run;if(!r)return;
+  if(a==='end'){r.ended=true;r.act='end';S.paused=false;S.waiters.splice(0).forEach(f=>f())}else r.act=a;
+  if(S.paused){S.paused=false;S.waiters.splice(0).forEach(f=>f());const b=$('#bPause');if(b)b.textContent=t('b_pause')}
+  stopAudio();if(cap)cap.stop('act');
+  try{speechSynthesis.cancel()}catch(e){}
+}
+function togglePause(){
+  const r=S.run;if(!r)return;
+  if(!S.paused){
+    S.paused=true;$('#bPause').textContent=t('b_resume');
+    userPaused=true;try{A.pause()}catch(e){}userPaused=false;
+    try{speechSynthesis.pause()}catch(e){}
+    if(cap)cap.stop('paused');
+    setStatus(t('st_paused'));
+    if(settings.control==='voice')voiceResumeLoop(r);
+  }else{
+    S.paused=false;$('#bPause').textContent=t('b_pause');
+    try{speechSynthesis.resume()}catch(e){}
+    if(pending&&A.paused)A.play().catch(()=>{});
+    S.waiters.splice(0).forEach(f=>f());
+  }
+}
+async function voiceResumeLoop(run){
+  while(S.paused&&!run.ended){
+    const c=await capture({waitSec:30,silence:1});
+    if(!S.paused)break;
+    if(c&&c.voiced){
+      try{const r=await transcribe(c.audio);if(matchCommand(r.text,['resume','next'])&&S.paused){togglePause();break}}catch(e){}
+    }else if(c&&c.err){break}
+  }
+}
+onInterrupt=()=>{ // phone call or system paused the audio
+  if(S.run&&!S.paused)togglePause();
+};
+
+async function startSession(queue){
+  await loadCoachIndex();
+  // unlock audio + speech in this user gesture
+  audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
+  S.paused=false;
+  const run={id:Date.now(),ended:false,act:null,queue,results:[]};S.run=run;
+  renderSessionShell();
+  setMediaSession();
+  if(modelState!=='ready'){
+    setStatus(t('st_loading_model'));
+    const un=()=>{if(modelState==='loading')setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
+    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
+    modelListeners.delete(un);
+  }
+  $('#sessHead').focus();
+  await coachSay('start',true);
+  for(let i=0;i<queue.length&&!run.ended;i++){
+    await doVerse(run,queue[i][0],queue[i][1],i,queue.length);
+  }
+  if(S.run===run){S.run=null;S.paused=false;stopAudio();
+    if(!run.ended||run.results.length){stats.sessions.push({ts:Date.now(),n:run.results.length});saveStats()}
+    if(!run.ended)await endSummary(run); else renderTasmiiSetup();
+  }
+}
+
+async function playVerse(run,s,a,rate){
+  await gate(run);if(run.ended||run.act)return 'act';
+  const src=await srcFor(audioUrl(settings.reciter,s,a));
+  const r=await playSrc(src,rate);
+  if(run.ended||run.act)return 'act';
+  if(r==='aborted'&&S.paused){await gate(run);return playVerse(run,s,a,rate)} // aborted by pause path
+  if(r==='error'&&!navigator.onLine){setStatus(t('q_offline'));announce(t('q_offline'),true);await sleep(2000)}
+  return r;
+}
+async function userTurn(run,refText){
+  await gate(run);if(run.ended||run.act)return {act:true};
+  earcon.listen();await sleep(250);
+  setStatus(t('st_your_turn'));$('#bStopRec').hidden=false;
+  const c=await capture();
+  $('#bStopRec').hidden=true;
+  if(run.ended||run.act)return {act:true};
+  if(c.paused){await gate(run);return userTurn(run,refText)}
+  if(c.err==='mic'){announce(t('st_mic_denied'),true);setStatus(t('st_mic_denied'),true);S.paused=true;$('#bPause').textContent=t('b_resume');await gate(run);return userTurn(run,refText)}
+  if(!c.voiced)return {nohear:true};
+  setStatus(t('st_judging'));
+  let res;
+  try{res=await transcribe(c.audio)}catch(e){announce(t('err_generic'),true);return {nohear:true}}
+  const j=judge(refText,res.text,settings.strict);
+  if(settings.control==='voice'){const cmd=matchCommand(res.text);if(cmd&&j.score<0.5)return {cmd}}
+  return Object.assign(j,{heard:res.text});
+}
+function showWords(j){
+  const n=$('#sessWords');if(!n)return;
+  if(!j||!j.words){n.innerHTML='';return}
+  n.innerHTML=j.words.map(w=>`<span class="w ${w.ok?'ok':'bad'}"><span aria-hidden="true">${w.ok?'✔':'✖'} </span>${esc(w.ref)}<span class="sr"> ${w.ok?t('w_ok'):(w.kind==='missing'?t('w_missing'):t('w_wrong'))}</span></span>`).join('');
+}
+function badWordsText(j){
+  const b=j.words.filter(w=>!w.ok);
+  return b.map(w=>w.kind==='missing'?`${w.ref} (${t('w_missing')})`:`${w.ref} (${t('w_wrong')})`).join('، ');
+}
+async function doVerse(run,s,a,i,total){
+  const ref=Q[s-1].a[a-1];
+  $('#sessHead').textContent=t('session_head',sName(s),num(a),num(i+1),num(total));
+  $('#sessVerse').textContent=ref;showWords(null);
+  announce($('#sessHead').textContent);
+  let fails=0,nohear=0,done=false,slowed=false,firstTry=false;
+  const takeAct=()=>{const x=run.act;run.act=null;return x};
+  loop:while(!run.ended){
+    $('#sessAttempt').textContent=t('st_attempt',num(Math.min(fails+1,3)));
+    setStatus(slowed?t('st_slow'):t('st_listen_reciter'));
+    const pr=await playVerse(run,s,a,slowed?settings.slow:1);
+    if(run.act){const x=takeAct();if(x==='next')break;if(x==='end')return;continue}
+    if(slowed){await coachSay('retest',true)} 
+    const r=await userTurn(run,ref);
+    if(run.act||r.act){const x=takeAct();if(x==='next')break;if(x==='end')return;continue}
+    if(r.cmd){
+      if(r.cmd==='next')break;if(r.cmd==='repeat')continue;
+      if(r.cmd==='stop'){togglePause();continue}
+      continue;
+    }
+    if(r.nohear){nohear++;await coachSay('nohear',true);if(nohear<3)continue;showWords(null);r.words=[];r.correct=false}
+    showWords(r);
+    if(r.correct){
+      earcon.ok();firstTry=fails===0&&!slowed;done=true;
+      await coachSay(Math.random()<0.5?'correct':'correct2',true);
+      break;
+    }
+    earcon.bad();fails++;recordFail(s,a,r.words);
+    const bw=r.words&&r.words.length?badWordsText(r):'';
+    setStatus(t('st_wrong')+(bw?': '+bw:''),true);
+    await coachSay(fails===1?'wrong1':'wrong2',false);
+    if(bw)announce(t('st_wrong')+': '+bw);
+    if(slowed){break} // after the slow round we continue anyway; it stays marked weak
+    if(fails>=3){slowed=true;await coachSay('slow',true)}
+  }
+  if(run.ended)return;
+  run.results.push({s,a,firstTry,done});
+  recordVerse(s,a,firstTry);
+  if(i<total-1)setStatus(t('st_next'),true);
+}
+async function endSummary(run){
+  earcon.done();
+  const first=run.results.filter(r=>r.firstTry).length,weak=run.results.filter(r=>!r.firstTry);
+  const P=$('#panel-tasmii');
+  const last=run.queue[run.queue.length-1];
+  const canContinue=last&&run.queue.length&&Q[last[0]-1].a.length>last[1];
+  P.innerHTML=`<h2 id="sumHead" tabindex="-1">${t('sum_title')}</h2>
+  <div class="card"><p>${t('sum_verses',num(run.results.length))}<br>${t('sum_first',num(first))}</p>
+  <h3>${t('sum_weak')}</h3>${weak.length?'<ul>'+weak.map(w=>`<li>${esc(sName(w.s))} ${t('verse')} ${num(w.a)}</li>`).join('')+'</ul>':`<p>${t('sum_none')}</p>`}
+  <div class="row">${canContinue?`<button class="primary" id="sumCont">${t('continue_next')}</button>`:''}<button id="sumNew">${t('new_session')}</button></div></div>`;
+  $('#sumNew').onclick=renderTasmiiSetup;
+  if(canContinue)$('#sumCont').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n=Q[last[0]-1].a.length,cnt=settings.count||n,q=[];for(let a=last[1]+1;a<=Math.min(n,last[1]+cnt);a++)q.push([last[0],a]);startSession(q)};
+  $('#sumHead').focus();
+  await coachSay('done',false);
+}
+
+/* ---------- Quran tab ---------- */
+function renderQuran(){
+  const P=$('#panel-quran');
+  const s=settings.qSurah,n=Q[s-1].a.length,d=settings.display;
+  P.innerHTML=`
+  <h2 id="h-quran" tabindex="-1">${t('tab_quran')}</h2>
+  <div class="card">
+   <label for="qSurah">${t('surah')}</label><select id="qSurah">${surahOptions(s)}</select>
+   <label for="qRec">${t('reciter')}</label><select id="qRec">${reciterOptions(settings.reciter)}</select>
+   <label for="qDisp">${t('q_display')}</label><select id="qDisp"><option value="both"${d==='both'?' selected':''}>${t('d_both')}</option><option value="text"${d==='text'?' selected':''}>${t('d_text')}</option><option value="audio"${d==='audio'?' selected':''}>${t('d_audio')}</option></select>
+   <div id="qAudioCtl" ${d==='text'?'hidden':''}>
+    <label for="qSpeed">${t('q_speed')}</label><select id="qSpeed">${[0.5,0.75,1,1.25,1.5].map(x=>`<option value="${x}"${x===settings.speed?' selected':''}>${num(x)}×</option>`).join('')}</select>
+    <label for="qRep">${t('q_repeat')}</label><select id="qRep">${[1,2,3,5,10].map(x=>`<option value="${x}"${x===settings.repeat?' selected':''}>${x===1?t('q_once'):t('q_times',num(x))}</option>`).join('')}</select>
+    <div class="row"><button class="primary" id="qPlay">${t('q_play_surah')}</button><button id="qPause" hidden>${t('q_pause')}</button></div>
+    <div class="row"><button id="qPrev">${t('q_prev')}</button><button id="qNext">${t('q_next')}</button></div>
+    <div class="row"><button id="qDl">${t('q_dl')}</button><button id="qDlRm" class="danger">${t('q_dl_rm')}</button></div>
+    <div id="qDlState" class="small"></div>
+    <div class="meter" aria-hidden="true"><i id="qMeter"></i></div>
+   </div>
+   <div id="qNow" class="status"></div>
+  </div>
+  <h3>${t('q_verses')}</h3>
+  <ol class="verses" id="qList" ${d==='audio'?'hidden':''} lang="ar" dir="rtl">${Q[s-1].a.map((v,i)=>`<li><button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}: ${esc(v)}"${d==='text'?' disabled':''}><span class="num" aria-hidden="true">${num(i+1)}</span> ${esc(v)}</button></li>`).join('')}</ol>`;
+  $('#qSurah').onchange=e=>{qStop();settings.qSurah=+e.target.value;saveSettings();renderQuran()};
+  $('#qRec').onchange=e=>{qStop();settings.reciter=e.target.value;saveSettings();updateDlState()};
+  $('#qDisp').onchange=e=>{settings.display=e.target.value;saveSettings();if(e.target.value==='text')qStop();renderQuran()};
+  $('#qSpeed').onchange=e=>{settings.speed=+e.target.value;saveSettings();if(pending){A.playbackRate=settings.speed;A.defaultPlaybackRate=settings.speed}};
+  $('#qRep').onchange=e=>{settings.repeat=+e.target.value;saveSettings()};
+  $('#qPlay').onclick=()=>qPlay(0);
+  $('#qPause').onclick=qTogglePause;
+  $('#qPrev').onclick=()=>qJumpTo(-1);
+  $('#qNext').onclick=()=>qJumpTo(1);
+  $('#qDl').onclick=qDownload;
+  $('#qDlRm').onclick=qRemove;
+  $('#qList').onclick=e=>{const b=e.target.closest('button[data-v]');if(b&&d!=='text')qPlay(+b.dataset.v-1)};
+  if(d!=='text')updateDlState();
+}
+let qrun=null,qdl=null;
+function qUi(){
+  const p=$('#qPause'),pl=$('#qPlay');if(!p)return;
+  const active=!!qrun&&!qrun.ended;p.hidden=!active;
+  p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
+}
+function qStop(){if(qrun){qrun.ended=true}stopAudio();qrun=null;qUi();if(onInterrupt===qInterrupt)onInterrupt=defaultInterrupt}
+const defaultInterrupt=onInterrupt;
+function qInterrupt(){if(qrun&&!qrun.paused)qTogglePause()}
+function qTogglePause(){
+  if(!qrun)return;
+  if(!qrun.paused){qrun.paused=true;userPaused=true;try{A.pause()}catch(e){}userPaused=false}
+  else{qrun.paused=false;if(pending&&A.paused)A.play().catch(()=>{})}
+  qUi();announce(qrun.paused?t('q_pause'):t('q_resume'));
+}
+function qMark(i){
+  document.querySelectorAll('#qList button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
+  const b=$(`#qList button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'center'})}
+  const nw=$('#qNow');if(nw)nw.textContent=t('q_now',num(i+1));
+  const m=$('#qMeter');if(m)m.style.width=(100*(i+1)/Q[settings.qSurah-1].a.length)+'%';
+  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(settings.qSurah)} - ${i+1}`,artist:'حافظ'});
+}
+async function qPlay(start){
+  audioCtx();
+  qStop();stopSessionAudio();
+  const run={ended:false,paused:false,jump:null};qrun=run;onInterrupt=qInterrupt;
+  const s=settings.qSurah,n=Q[s-1].a.length;
+  setMediaSession();qUi();
+  let i=start;
+  while(i<n&&!run.ended){
+    qMark(i);
+    let aborted=false;
+    for(let r=0;r<settings.repeat&&!run.ended;r++){
+      const src=await srcFor(audioUrl(settings.reciter,s,i+1));
+      const res=await playSrc(src,settings.speed);
+      if(run.ended)return;
+      if(res==='error'&&!navigator.onLine){announce(t('q_offline'),true);qStop();return}
+      if(res==='aborted'){if(run.jump!==null){aborted=true;break}if(run.paused){/* aborted by pause path? */}}
+    }
+    if(run.ended)return;
+    if(run.jump!==null){i=Math.max(0,Math.min(n-1,i+run.jump));run.jump=null;continue}
+    i++;
+  }
+  if(!run.ended){qStop();announce(t('q_ended'));const nw=$('#qNow');if(nw)nw.textContent=t('q_ended')}
+}
+function qJumpTo(d){
+  if(!qrun){qPlay(0);return}
+  qrun.jump=d;qrun.paused=false;qUi();stopAudio();
+}
+function stopSessionAudio(){if(S.run){S.run.ended=true;S.run=null;S.paused=false;S.waiters.splice(0).forEach(f=>f())}}
+async function cachedCount(s){
+  const c=await caches.open(AUDIO_CACHE);let k=0;
+  for(let a=1;a<=Q[s-1].a.length;a++)if(await c.match(audioUrl(settings.reciter,s,a)))k++;
+  return k;
+}
+async function updateDlState(){
+  const n=$('#qDlState');if(!n)return;
+  try{const s=settings.qSurah,k=await cachedCount(s);n.textContent=t('q_dl_state',num(k),num(Q[s-1].a.length))}catch(e){}
+}
+async function qDownload(){
+  if(qdl)return;qdl={};
+  const s=settings.qSurah,n=Q[s-1].a.length,rec=settings.reciter;
+  const c=await caches.open(AUDIO_CACHE);let done=0,idx=1,lastSaid=-1,fail=0;
+  const say=()=>{const st=$('#qDlState');if(st)st.textContent=t('q_dl_prog',num(done),num(n));const p=Math.floor(100*done/n);if(p>=lastSaid+20){lastSaid=p-p%20;announce(t('q_dl_prog',num(done),num(n)))}};
+  const worker=async()=>{
+    while(idx<=n){const a=idx++;const url=audioUrl(rec,s,a);
+      try{if(!(await c.match(url))){const r=await fetch(url,{mode:'cors'});if(r.ok)await c.put(url,r);else fail++}}catch(e){fail++}
+      done++;say()}
+  };
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+  await Promise.all([worker(),worker(),worker()]);
+  qdl=null;
+  if(fail){announce(t('q_offline'),true)}else announce(t('q_dl_done'));
+  updateDlState();
+}
+async function qRemove(){
+  const s=settings.qSurah,c=await caches.open(AUDIO_CACHE);
+  for(let a=1;a<=Q[s-1].a.length;a++)await c.delete(audioUrl(settings.reciter,s,a));
+  announce(t('q_dl_rm_done'));updateDlState();
+}
+
+/* ---------- lock-screen / headset controls ---------- */
+function setMediaSession(){
+  if(!('mediaSession' in navigator))return;
+  const ms=navigator.mediaSession;
+  try{
+    ms.setActionHandler('play',()=>{if(S.run&&S.paused)togglePause();else if(qrun&&qrun.paused)qTogglePause()});
+    ms.setActionHandler('pause',()=>{if(S.run&&!S.paused)togglePause();else if(qrun&&!qrun.paused)qTogglePause()});
+    ms.setActionHandler('nexttrack',()=>{if(S.run)act('next');else qJumpTo(1)});
+    ms.setActionHandler('previoustrack',()=>{if(S.run)act('repeat');else qJumpTo(-1)});
+  }catch(e){}
+}
+
+/* ---------- settings tab ---------- */
+function renderSettings(){
+  const P=$('#panel-settings');
+  const voices=coachVoices.map(v=>`<option value="${v.id}"${settings.coach===v.id?' selected':''}>${esc(lang()==='ar'?v.ar:v.en)}</option>`).join('');
+  const dv=((window.speechSynthesis&&speechSynthesis.getVoices())||[]).filter(v=>v.lang&&v.lang.toLowerCase().startsWith(lang()==='ar'?'ar':'en'));
+  const verses=Object.entries(stats.verses);
+  const att=verses.reduce((n,[k,v])=>n+v.att,0),fails=verses.reduce((n,[k,v])=>n+v.fails,0);
+  const topWords=Object.entries(stats.words).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const weak=verses.filter(([k,v])=>v.fails>0).sort((a,b)=>b[1].fails-a[1].fails).slice(0,8);
+  P.innerHTML=`
+  <h2 id="h-settings" tabindex="-1">${t('tab_settings')}</h2>
+  <div class="card">
+   <label for="sLang">${t('s_lang')}</label><select id="sLang"><option value="auto"${settings.lang==='auto'?' selected':''}>${t('s_lang_auto')}</option><option value="ar"${settings.lang==='ar'?' selected':''}>العربية</option><option value="en"${settings.lang==='en'?' selected':''}>English</option></select>
+   <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
+   ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
+   <div class="row"><button id="sTest">${t('s_coach_test')}</button></div>
+   <label for="sCtl">${t('s_control')}</label><select id="sCtl"><option value="touch"${settings.control==='touch'?' selected':''}>${t('s_ctl_touch')}</option><option value="voice"${settings.control==='voice'?' selected':''}>${t('s_ctl_voice')}</option></select>
+   <div class="small">${t('s_ctl_note')}</div>
+   <label for="sStrict">${t('s_strict')}</label><select id="sStrict">${['strict','normal','lenient'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
+   <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
+   <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
+   <label for="sSnd">${t('s_sounds')}</label><select id="sSnd"><option value="1"${settings.sounds?' selected':''}>${t('s_on')}</option><option value="0"${settings.sounds?'':' selected'}>${t('s_off')}</option></select>
+   <label for="sBtn">${t('s_btn')}</label><select id="sBtn"><option value="none"${settings.btn==='none'?' selected':''}>${t('s_btn_none')}</option>${Object.keys(BTN).map(k=>`<option value="${k}"${settings.btn===k?' selected':''}>${t('s_btn_'+k)}</option>`).join('')}</select>
+   <label for="sVol">${t('s_vol')}</label><input type="range" id="sVol" min="0" max="100" step="5" value="${settings.vol}" aria-valuetext="${num(settings.vol)}٪">
+   <label for="sRec">${t('s_reciter')}</label><select id="sRec">${reciterOptions(settings.reciter)}</select>
+  </div>
+  <div class="card"><h3>${t('s_engine')}</h3><p class="small">${t('s_engine_note')}</p>
+   <div class="row"><button id="sEngine">${t('s_engine_dl')}</button></div><div id="sEngSt" class="small" role="status"></div></div>
+  <div class="card"><h3>${t('s_stats')}</h3>
+   ${verses.length?`<p>${t('s_stats_total',num(verses.length),num(fails))}</p>
+   ${topWords.length?`<h3>${t('s_stats_words')}</h3><ul lang="ar">${topWords.map(([w,n])=>`<li>${t('s_stats_word_row',esc(w),num(n))}</li>`).join('')}</ul>`:''}
+   ${weak.length?`<h3>${t('s_stats_verses')}</h3><ul>${weak.map(([k,v])=>{const [s,a]=k.split(':').map(Number);return `<li>${t('s_stats_verse_row',esc(sName(s)),num(a),num(v.fails))}</li>`}).join('')}</ul>`:''}`:`<p>${t('s_stats_none')}</p>`}
+   <div class="row"><button class="danger" id="sReset">${t('s_stats_reset')}</button></div></div>
+  <p class="small">${t('s_version')} ${num(VERSION)}</p>`;
+  const on=(id,f)=>{const n=$(id);if(n)n.onchange=e=>{f(e.target.value);saveSettings()}};
+  on('#sLang',v=>{settings.lang=v;applyLang();renderAll()});
+  on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>settings.strict=v);
+  on('#sSlow',v=>settings.slow=+v);on('#sSil',v=>settings.silence=+v);on('#sSnd',v=>settings.sounds=v==='1');on('#sBtn',v=>{settings.btn=v;if(v!=='none')btnSound(v,true)});
+  $('#sVol').oninput=e=>{settings.vol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vol)+'%');saveSettings()};$('#sVol').onchange=()=>btnSound(settings.btn==='none'?'drop':settings.btn,true);on('#sRec',v=>settings.reciter=v);
+  $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
+  $('#sEngine').onclick=async()=>{
+    const st=$('#sEngSt');const upd=()=>{st.textContent=modelState==='ready'?t('st_model_ready'):modelState==='error'?t('err_model'):t('st_model_pct',num(modelPct))};
+    modelListeners.add(upd);upd();
+    try{await ensureModel()}catch(e){}
+    upd();announce(st.textContent);
+  };
+  $('#sReset').onclick=()=>{stats={verses:{},words:{},sessions:[]};saveStats();announce(t('s_stats_confirm'));renderSettings()};
+}
+
+/* ---------- shell ---------- */
+function applyLang(){
+  const l=lang();document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';
+  document.title=t('app');$('#appTitle').textContent=t('app');
+  $('#tab-tasmii').textContent=t('tab_tasmii');$('#tab-quran').textContent=t('tab_quran');$('#tab-settings').textContent=t('tab_settings');
+  $('#tabs').setAttribute('aria-label',t('tabs'));$('#skipLink').textContent=t('skip');
+}
+function renderAll(){
+  if(!S.run)renderTasmiiSetup();
+  renderQuran();renderSettings();
+}
+function showTab(name,focus){
+  S.tab=name;
+  for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
+  for(const p of ['tasmii','quran','settings'])$('#panel-'+p).hidden=p!==name;
+  if(name==='settings')renderSettings();
+  if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
+}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[role=tab]');if(b)showTab(b.dataset.tab,true)});
+$('#tabs').addEventListener('keydown',e=>{
+  const tabs=[...document.querySelectorAll('#tabs [role=tab]')];let i=tabs.indexOf(document.activeElement);if(i<0)return;
+  const rtl=document.documentElement.dir==='rtl';
+  let d=0;if(e.key==='ArrowRight')d=rtl?-1:1;else if(e.key==='ArrowLeft')d=rtl?1:-1;else if(e.key==='Home')i=-1,d=1;else if(e.key==='End')i=tabs.length,d=-1;else return;
+  e.preventDefault();const n=tabs[(i+d+tabs.length)%tabs.length];n.focus();showTab(n.dataset.tab,false);
+});
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{if(S.tab==='settings')renderSettings()};
+
+(async function init(){
+  applyLang();
+  await loadQuran();await loadCoachIndex();
+  if(settings.coach!=='off'&&settings.coach!=='device'&&!coachVoices.find(v=>v.id===settings.coach))settings.coach='device';
+  renderAll();showTab('tasmii',false);
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(localStorage.getItem('hafiz.model')==='1')ensureModel().catch(()=>{}); // warm up when already downloaded
+  window.__hafiz={settings,judge,transcribe,capture,ensureModel,get modelState(){return modelState},startSession,Q:()=>Q};
+})();

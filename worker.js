@@ -1,0 +1,43 @@
+// Runs the Quran speech model inside the browser (no server, no API key).
+import {pipeline, env} from './vendor/transformers.min.js';
+env.allowLocalModels=false;
+env.useBrowserCache=true;
+env.backends.onnx.wasm.wasmPaths=new URL('./vendor/',self.location.href).href;
+env.backends.onnx.wasm.numThreads=1;
+const MODELS=['nael239/tasme3-whisper-base-ar-quran-web','Mustanad/whisper-base-ar-quran-onnx','softmills/whisper-base-ar-quran-onnx'];
+let asr=null,loading=null;
+function post(m){self.postMessage(m)}
+async function load(){
+  if(asr) return asr;
+  if(loading) return loading;
+  loading=(async()=>{
+    let lastErr;
+    for(const id of MODELS){
+      try{
+        const files={};
+        asr=await pipeline('automatic-speech-recognition',id,{dtype:'q8',device:'wasm',progress_callback:p=>{
+          if(p.status==='progress'&&p.file){files[p.file]={l:p.loaded,t:p.total};let l=0,t=0;for(const k in files){l+=files[k].l;t+=files[k].t}post({type:'progress',loaded:l,total:t,file:p.file})}
+          else if(p.status==='ready') post({type:'progress',ready:true});
+        }});
+        post({type:'ready',model:id});
+        return asr;
+      }catch(e){lastErr=e;post({type:'warn',text:'model '+id+' failed: '+(e&&e.message||e)})}
+    }
+    loading=null;
+    throw lastErr||new Error('model load failed');
+  })();
+  return loading;
+}
+self.onmessage=async ev=>{
+  const m=ev.data;
+  try{
+    if(m.type==='load'){await load();}
+    else if(m.type==='transcribe'){
+      const a=await load();
+      const t0=performance.now();
+      const long=m.audio.length>16000*28;
+      const out=await a(m.audio,{language:'arabic',task:'transcribe',max_new_tokens:200,...(long?{chunk_length_s:28,stride_length_s:4}:{})});
+      post({type:'result',id:m.id,text:out.text,ms:Math.round(performance.now()-t0)});
+    }
+  }catch(e){post({type:'error',id:m.id,text:String(e&&e.message||e)})}
+};
