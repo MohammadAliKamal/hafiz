@@ -91,6 +91,7 @@ function arVoice(){
   return list.find(v=>v.name===settings.deviceVoice)||list[0]||null;
 }
 function ttsSay(text){
+  if(window.HafizTTS&&HafizTTS.ready())return new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};window.__ttsEnd=f;setTimeout(f,12000);try{HafizTTS.speak(text,lang())}catch(e){f()}});
   return new Promise(res=>{
     try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();
       const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=0.95;
