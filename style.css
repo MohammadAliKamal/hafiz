@@ -62,3 +62,6 @@ th,td{border-bottom:1px solid var(--bd);padding:6px;text-align:start}
 .w.bad{background:var(--c-bad);border-color:var(--c-bad);color:#fff;text-decoration:none}
 #bStopRec{background:var(--c-turn);border-color:var(--c-turn);color:#fff}
 #bEnd{border-color:var(--c-bad);color:var(--c-bad)}
+.dh{margin:0}
+button.disc{width:100%;text-align:start;display:block}
+h4{margin:10px 0 4px}

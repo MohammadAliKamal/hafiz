@@ -8,10 +8,11 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
 let stats=JSON.parse(localStorage.getItem('hafiz.stats')||'{"verses":{},"words":{},"sessions":[]}');
+stats.tests=stats.tests||[];stats.tverses=stats.tverses||{};stats.twords=stats.twords||{};
 const saveStats=()=>localStorage.setItem('hafiz.stats',JSON.stringify(stats));
 const lang=()=>settings.lang==='auto'?((navigator.language||'ar').toLowerCase().startsWith('en')?'en':'ar'):settings.lang;
 const t=(k,...a)=>{const v=(T[lang()][k]!==undefined?T[lang()][k]:T.ar[k]);return typeof v==='function'?v(...a):v};
@@ -81,8 +82,8 @@ const earcon={listen:()=>tone(660,0.12),ok:()=>{tone(523,0.12);tone(784,0.2,0.13
 
 /* ---------- coach voice ---------- */
 const COACH_TXT={
- ar:{start:'بسم الله، نبدأ',listening:'أنا أسمعك',correct:'ممتاز، كمل',correct2:'أحسنت، الآية اللي بعدها',wrong1:'وقف، عندك غلط. نعيد الآية',wrong2:'لسا فيها غلط، جرب مرة ثانية',slow:'ما عليك، بسمعك الآية ببطء. رددها وراي',retest:'الحين جربها بنفسك',nohear:'ما سمعتك زين، عيد',done:'ما شاء الله، خلصنا الجلسة'},
- en:{start:'Bismillah, let us begin',listening:'I am listening',correct:'Excellent, continue',correct2:'Well done, next verse',wrong1:'Stop, there is a mistake. Let us repeat the verse',wrong2:'Still a mistake, try once more',slow:'No worries, I will recite it slowly. Repeat after me',retest:'Now try it yourself',nohear:'I could not hear you well, try again',done:'Well done, session finished'}
+ ar:{start:'بسم الله، نبدأ',listening:'أنا أسمعك',correct:'ممتاز، كمل',correct2:'أحسنت، الآية اللي بعدها',wrong1:'وقف، عندك غلط. نعيد الآية',wrong2:'لسا فيها غلط، جرب مرة ثانية',slow:'ما عليك، بسمعك الآية ببطء. رددها وراي',retest:'الحين جربها بنفسك',nohear:'ما سمعتك زين، عيد',done:'ما شاء الله، انتهت الحصة',review_ask:'هل نبدأ بمراجعة ما قرأناه؟',review_start:'تمام، نعيد الحصة مرة ثانية',goto_test:'خلصت الحصة. توجه لقسم الاختبار عشان نختبرك فيما حفظت',test_start:'نبدأ الاختبار. اقرأ كل آية من حفظك',test_pass:'ما شاء الله، نجحت في الاختبار! جاهز للآيات التالية',test_fail:'ما نجحت هالمرة. ارجع راجع الآيات، أو ابدأ حصة جديدة'},
+ en:{start:'Bismillah, let us begin',listening:'I am listening',correct:'Excellent, continue',correct2:'Well done, next verse',wrong1:'Stop, there is a mistake. Let us repeat the verse',wrong2:'Still a mistake, try once more',slow:'No worries, I will recite it slowly. Repeat after me',retest:'Now try it yourself',nohear:'I could not hear you well, try again',done:'Well done, session finished',review_ask:'Shall we review what we read?',review_start:'Okay, replaying the lesson once',goto_test:'The lesson is finished. Go to the test section so I can test what you memorized',test_start:'Starting the test. Recite each verse from memory',test_pass:'Well done, you passed the test! Ready for the next verses',test_fail:'You did not pass this time. Go back to review, or start a new lesson'}
 };
 let coachVoices=[];
 let coachIdxP=null;
@@ -100,13 +101,14 @@ function ttsSay(text){
       let done=false;const fin=()=>{if(!done){done=true;res()}};u.onend=fin;u.onerror=fin;setTimeout(fin,9000);speechSynthesis.speak(u)}catch(e){res()}
   });
 }
+const NOCLIP=new Set([]); // no recorded clip yet (or old clip says جلسة): device voice
 async function coachSay(key,showEl){
   const txt=COACH_TXT[lang()][key];
   if(showEl)setStatus(txt,true);
   const c=settings.coach;
   if(c==='off'){announce(txt);return}
   const rec=coachVoices.find(v=>v.id===(settings.strict==='strict'&&coachVoices.find(x=>x.id==='m')?'m':c)); // strong level: always the male coach voice
-  if(rec&&lang()==='ar'){
+  if(rec&&lang()==='ar'&&!NOCLIP.has(key)){
     const r=await playSrc(`coach/${rec.id}_${key}.mp3`,1);
     if(r!=='error')return;
   }
@@ -190,7 +192,7 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10}={}){
 }
 
 /* ---------- state ---------- */
-const S={tab:'tasmii',paused:false,waiters:[],run:null,q:null};
+const S={open:{},tab:'tasmii',paused:false,waiters:[],run:null,q:null};
 function stateOf(text){
   const m=[['st_listen_reciter','reciter'],['st_your_turn','turn'],['st_recording','turn'],['st_judging','judging'],['st_correct','ok'],['st_wrong','bad'],['st_slow','slow'],['st_retest','turn'],['st_nohear','bad'],['st_paused','paused'],['st_next','ok']];
   for(const [k,v] of m){for(const l of ['ar','en']){if(text.startsWith(T[l][k]))return v}}
@@ -230,6 +232,7 @@ function countOptions(sel,s){const opts=[3,5,7,10,15,20];let h=opts.map(n=>`<opt
 function renderTasmiiSetup(){
   const P=$('#panel-tasmii');
   const due=dueList().length;
+  const ls=(stats.last&&stats.last.v)||[];
   P.innerHTML=`
   <h2 id="h-tasmii" tabindex="-1">${t('tab_tasmii')}</h2>
   <div class="card">
@@ -240,7 +243,13 @@ function renderTasmiiSetup(){
    <div class="row"><button class="primary" id="tStart">${t('start')}</button></div>
    <div class="row"><button id="tReview" ${due?'':'disabled'}>${due?t('review_n',num(due)):t('review_none')}</button></div>
    <div id="tModel" class="small" aria-live="off"></div>
-  </div>`;
+  </div>
+  <section class="card" aria-labelledby="h-test">
+   <h3 id="h-test" tabindex="-1">${t('test_h')}</h3>
+   <p class="small">${t('test_note')}</p>
+   <p id="tLast">${ls.length?t('test_last',num(ls.length),esc(sName(ls[0][0])),num(ls[0][1])):t('test_none')}</p>
+   <div class="row"><button class="primary" id="tTest" ${ls.length?'':'disabled'}>${t('test_start_btn')}</button></div>
+  </section>`;
   $('#tSurah').onchange=e=>{settings.surah=+e.target.value;settings.from=1;saveSettings();$('#tFrom').innerHTML=verseOptions(settings.surah,1)};
   $('#tFrom').onchange=e=>{settings.from=+e.target.value;saveSettings()};
   $('#tCount').onchange=e=>{settings.count=+e.target.value;saveSettings()};
@@ -250,6 +259,7 @@ function renderTasmiiSetup(){
     const queue=[];for(let a=from;a<Math.min(n,from+cnt-1)+1;a++)queue.push([s,a]);
     startSession(queue);
   };
+  $('#tTest').onclick=()=>{if(ls.length)startTest(ls.map(x=>x.slice()))};
   $('#tReview').onclick=()=>{const l=dueList().slice(0,settings.count||20);if(l.length)startSession(l)};
   updateModelNote();
 }
@@ -341,7 +351,7 @@ async function startSession(queue){
     await doVerse(run,queue[i][0],queue[i][1],i,queue.length);
   }
   if(S.run===run){S.run=null;S.paused=false;stopAudio();
-    if(!run.ended||run.results.length){stats.sessions.push({ts:Date.now(),n:run.results.length});saveStats()}
+    if(!run.ended||run.results.length){stats.sessions.push({ts:Date.now(),n:run.results.length});if(!run.ended&&!run.review&&run.results.length)stats.last={ts:Date.now(),v:run.results.map(r=>[r.s,r.a])};saveStats()}
     if(!run.ended)await endSummary(run); else renderTasmiiSetup();
   }
 }
@@ -441,7 +451,96 @@ async function endSummary(run){
   $('#sumClose').onclick=()=>{renderTasmiiSetup();const h=$('#panel-tasmii h2,#panel-tasmii h1');h&&(h.tabIndex=-1,h.focus())};
   if(canContinue)$('#sumCont').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n=Q[last[0]-1].a.length,cnt=settings.count||n,q=[];for(let a=last[1]+1;a<=Math.min(n,last[1]+cnt);a++)q.push([last[0],a]);startSession(q)};
   $('#sumHead').focus();
+  const rv=document.createElement('section');rv.className='card';rv.setAttribute('aria-labelledby','rvq');
+  rv.innerHTML=`<h3 id="rvq">${t('review_q')}</h3><div class="row"><button class="primary" id="rvYes">${t('yes')}</button><button id="rvNo">${t('no')}</button></div>`;
+  $('#sumHead').after(rv);
+  const afterReview=async()=>{
+    if(settings.testOffer&&run.results.length){stats.last&&(stats.last.v=run.results.map(r=>[r.s,r.a]));renderTasmiiSetup();const h=$('#h-test');h&&h.focus();await coachSay('goto_test',false)}
+    else{renderTasmiiSetup();const h=$('#h-tasmii');h&&h.focus()}
+  };
+  $('#rvYes').onclick=async()=>{stopAudio();try{speechSynthesis.cancel()}catch(e){};await replayRun(run);if(!S.run)await afterReview()};
+  $('#rvNo').onclick=()=>{stopAudio();try{speechSynthesis.cancel()}catch(e){};afterReview()};
   await coachSay('done',false);
+  if($('#rvq')){await coachSay('review_ask',false)}
+}
+async function replayRun(src){
+  audioCtx();
+  const run={id:Date.now(),ended:false,act:null,queue:src.queue.slice(),results:[],replay:true};S.run=run;S.paused=false;
+  renderSessionShell();$('#bStopRec').hidden=true;
+  await coachSay('review_start',true);
+  for(let i=0;i<run.queue.length&&!run.ended;i++){
+    const [s,a]=run.queue[i];
+    $('#sessHead').textContent=t('session_head',sName(s),num(a),num(i+1),num(run.queue.length));
+    $('#sessVerse').textContent=Q[s-1].a[a-1];announce($('#sessHead').textContent);setStatus(t('st_listen_reciter'),true);
+    if(i===0)$('#sessHead').focus();
+    while(!run.ended){
+      const r=await playVerse(run,s,a,1);
+      if(run.act){const x=run.act;run.act=null;if(x==='repeat')continue;if(x==='next')break;if(x==='end')break}
+      break;
+    }
+  }
+  if(S.run===run){S.run=null;S.paused=false;stopAudio()}
+  return !run.ended;
+}
+async function startTest(queue){
+  audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
+  S.paused=false;
+  const run={id:Date.now(),ended:false,act:null,queue,results:[],test:true};S.run=run;
+  renderSessionShell();$('#bRepeat').hidden=true;$('#bHide').hidden=true;$('#bEnd').textContent=t('test_cancel');
+  await loadCoachIndex();
+  if(run.ended||S.run!==run)return;
+  if(modelState!=='ready'){
+    setStatus(t('st_loading_model'));
+    const un=()=>{if(modelState==='loading')setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
+    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
+    modelListeners.delete(un);
+  }
+  setMediaSession();
+  $('#sessHead').textContent=t('test_h');$('#sessHead').focus();
+  await coachSay('test_start',true);
+  for(let i=0;i<queue.length&&!run.ended;i++){
+    const [s,a]=queue[i],ref=Q[s-1].a[a-1],k=key(s,a);
+    $('#sessHead').textContent=t('test_verse_head',sName(s),num(a),num(i+1),num(queue.length));
+    $('#sessVerse').textContent='';$('#sessWords').innerHTML='';$('#sessAttempt').textContent='';
+    announce($('#sessHead').textContent);
+    let ok=false,tries=0,skipped=false;
+    while(!run.ended&&tries<2){
+      tries++;
+      const r=await userTurn(run,ref);
+      if(run.act||r.act){const x=run.act;run.act=null;if(x==='next'){skipped=true;break}if(x==='end')break;continue}
+      if(r.cmd){if(r.cmd==='next'){skipped=true;break}tries--;continue}
+      if(r.nohear){if(tries<2){await coachSay('nohear',true);continue}break}
+      ok=!!r.correct;
+      if(!ok){const bw=r.words&&r.words.length?badWordsText(r):'';earcon.bad();setStatus(t('st_wrong')+(bw?': '+bw:''),true);for(const w of (r.words||[]))if(!w.ok)stats.twords[w.ref]=(stats.twords[w.ref]||0)+1;if(bw){const sp=spokenErrors(r);if(settings.coach==='off')announce(t('st_wrong')+': '+bw);else if(sp)await ttsSay(sp)}}
+      else{earcon.ok();setStatus(t('st_correct'),true)}
+      break;
+    }
+    if(run.ended)break;
+    const v=stats.tverses[k]||{att:0,fails:0};v.att++;if(!ok)v.fails++;stats.tverses[k]=v;saveStats();
+    run.results.push({s,a,ok});
+  }
+  if(S.run===run){S.run=null;S.paused=false;stopAudio()}
+  if(run.ended){renderTasmiiSetup();const h=$('#h-tasmii');h&&h.focus();return}
+  await endTest(run);
+}
+async function endTest(run){
+  const n=run.results.length,good=run.results.filter(r=>r.ok).length,need=n<=4?n:Math.ceil(n*0.8),pass=good>=need;
+  stats.tests.push({ts:Date.now(),n,ok:good,pass});saveStats();
+  const last=run.queue[run.queue.length-1];
+  const canContinue=pass&&Q[last[0]-1].a.length>last[1];
+  const wrong=run.results.filter(r=>!r.ok);
+  const P=$('#panel-tasmii');
+  P.innerHTML=`<h2 id="tsHead" tabindex="-1">${t(pass?'test_res_pass':'test_res_fail')}</h2>
+  <div class="card"><p>${t('test_score',num(good),num(n),num(need))}</p>
+  ${wrong.length?`<h3>${t('test_wrong_h')}</h3><ul>${wrong.map(w=>`<li>${esc(sName(w.s))} ${t('verse')} ${num(w.a)}</li>`).join('')}</ul>`:''}
+  <div class="row">${pass?(canContinue?`<button class="primary" id="tsNext">${t('continue_next')}</button>`:''):`<button class="primary" id="tsRev">${t('test_back_review')}</button><button id="tsNew">${t('new_session')}</button>`}<button id="tsClose">${t('close')}</button></div></div>`;
+  const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
+  $('#tsClose').onclick=home;
+  if(pass&&canContinue)$('#tsNext').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n2=Q[last[0]-1].a.length,cnt=settings.count||n2,q=[];for(let x=last[1]+1;x<=Math.min(n2,last[1]+cnt);x++)q.push([last[0],x]);startSession(q)};
+  if(!pass){$('#tsRev').onclick=()=>startSession(run.queue.map(x=>x.slice()));$('#tsNew').onclick=home}
+  $('#tsHead').focus();
+  earcon.done();
+  await coachSay(pass?'test_pass':'test_fail',false);
 }
 
 /* ---------- Quran tab ---------- */
@@ -600,6 +699,18 @@ function renderSettings(){
   const topWords=Object.entries(stats.words).sort((a,b)=>b[1]-a[1]).slice(0,8);
   const weak=verses.filter(([k,v])=>v.fails>0).sort((a,b)=>b[1].fails-a[1].fails).slice(0,8);
   if(S.about){renderAbout(P);return}
+  const disc=(k,title,inner,tag='h3')=>`<${tag} class="dh"><button type="button" class="disc" id="d-${k}" data-k="${k}" aria-expanded="${S.open[k]?'true':'false'}" aria-controls="p-${k}">${title}</button></${tag}><div id="p-${k}" role="group" aria-labelledby="d-${k}"${S.open[k]?'':' hidden'}>${inner}</div>`;
+  const tvs=Object.entries(stats.tverses),tfails=tvs.reduce((n,[k,v])=>n+v.fails,0);
+  const tw=Object.entries(stats.twords).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const tweak=tvs.filter(([k,v])=>v.fails>0).sort((a,b)=>b[1].fails-a[1].fails).slice(0,8);
+  const passed=stats.tests.filter(x=>x.pass).length;
+  const recStats=`${verses.length?`<p>${t('s_stats_total',num(verses.length),num(fails))}</p>
+   ${topWords.length?`<h4>${t('s_stats_words')}</h4><ul lang="ar">${topWords.map(([w,n])=>`<li>${t('s_stats_word_row',esc(w),num(n))}</li>`).join('')}</ul>`:''}
+   ${weak.length?`<h4>${t('s_stats_verses')}</h4><ul>${weak.map(([k,v])=>{const [s,a]=k.split(':').map(Number);return `<li>${t('s_stats_verse_row',esc(sName(s)),num(a),num(v.fails))}</li>`}).join('')}</ul>`:''}`:`<p>${t('s_stats_none')}</p>`}`;
+  const tstStats=stats.tests.length?`<p>${t('s_tstats_total',num(stats.tests.length),num(passed),num(tfails))}</p>
+   ${tw.length?`<h4>${t('s_stats_words')}</h4><ul lang="ar">${tw.map(([w,n])=>`<li>${t('s_stats_word_row',esc(w),num(n))}</li>`).join('')}</ul>`:''}
+   ${tweak.length?`<h4>${t('s_stats_verses')}</h4><ul>${tweak.map(([k,v])=>{const [s,a]=k.split(':').map(Number);return `<li>${t('s_stats_verse_row',esc(sName(s)),num(a),num(v.fails))}</li>`}).join('')}</ul>`:''}`:`<p>${t('s_stats_none')}</p>`;
+  const lvl=['lenient','normal','strict'].includes(settings.strict)?settings.strict:'normal';
   P.innerHTML=`
   <h2 id="h-settings" tabindex="-1">${t('tab_settings')}</h2>
   <div class="card">
@@ -607,9 +718,19 @@ function renderSettings(){
   </div>
   <div class="card">
    <label for="sStrict">${t('s_strict')}</label><select id="sStrict" aria-describedby="sStrictNote">${['lenient','normal','strict'].map(x=>`<option value="${x}"${settings.strict===x?' selected':''}>${t('s_strict_'+x)}</option>`).join('')}</select>
-   <p class="small" id="sStrictNote">${t('s_levels_note')}</p>
+   <p id="sStrictNote">${t('s_lv_'+lvl)}</p>
+   <p class="small">${t('s_lv_warn')}</p>
   </div>
-  <div class="card" role="group" aria-labelledby="h-effects"><h3 id="h-effects">${t('s_effects')}</h3>
+  <div class="card">
+   <label for="sTestOpt">${t('s_testbtn')}</label><select id="sTestOpt"><option value="1"${settings.testOffer?' selected':''}>${t('s_on')}</option><option value="0"${settings.testOffer?'':' selected'}>${t('s_off')}</option></select>
+   <p class="small">${t('s_testbtn_note')}</p>
+  </div>
+  <div class="card">${disc('gen',t('s_general'),`
+   <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
+   <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
+   <h4>${t('s_engine')}</h4><p class="small">${t('s_engine_note')}</p>
+   <div class="row"><button id="sEngine">${t('s_engine_dl')}</button></div><div id="sEngSt" class="small" role="status"></div>`)}</div>
+  <div class="card">${disc('fx',t('s_effects'),`
    <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
    ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
    <div class="row"><button id="sTest">${t('s_coach_test')}</button></div>
@@ -617,28 +738,21 @@ function renderSettings(){
    <div class="small">${t('s_ctl_note')}</div>
    <label for="sSnd">${t('s_sounds')}</label><select id="sSnd"><option value="1"${settings.sounds?' selected':''}>${t('s_on')}</option><option value="0"${settings.sounds?'':' selected'}>${t('s_off')}</option></select>
    <label for="sBtn">${t('s_btn')}</label><select id="sBtn"><option value="none"${settings.btn==='none'?' selected':''}>${t('s_btn_none')}</option>${Object.keys(BTN).map(k=>`<option value="${k}"${settings.btn===k?' selected':''}>${t('s_btn_'+k)}</option>`).join('')}</select>
-   <label for="sVol">${t('s_vol')}</label><input type="range" id="sVol" min="0" max="100" step="5" value="${settings.vol}" aria-valuetext="${num(settings.vol)}٪">
-  </div>
+   <label for="sVol">${t('s_vol')}</label><input type="range" id="sVol" min="0" max="100" step="5" value="${settings.vol}" aria-valuetext="${num(settings.vol)}٪">`)}</div>
   <div class="card">
    <label for="sLang">${t('s_lang')}</label><select id="sLang"><option value="auto"${settings.lang==='auto'?' selected':''}>${t('s_lang_auto')}</option><option value="ar"${settings.lang==='ar'?' selected':''}>العربية</option><option value="en"${settings.lang==='en'?' selected':''}>English</option></select>
   </div>
-  <div class="card">
-   <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
-   <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
-  </div>
-  <div class="card"><h3>${t('s_engine')}</h3><p class="small">${t('s_engine_note')}</p>
-   <div class="row"><button id="sEngine">${t('s_engine_dl')}</button></div><div id="sEngSt" class="small" role="status"></div></div>
-  <div class="card"><h3>${t('s_stats')}</h3>
-   ${verses.length?`<p>${t('s_stats_total',num(verses.length),num(fails))}</p>
-   ${topWords.length?`<h3>${t('s_stats_words')}</h3><ul lang="ar">${topWords.map(([w,n])=>`<li>${t('s_stats_word_row',esc(w),num(n))}</li>`).join('')}</ul>`:''}
-   ${weak.length?`<h3>${t('s_stats_verses')}</h3><ul>${weak.map(([k,v])=>{const [s,a]=k.split(':').map(Number);return `<li>${t('s_stats_verse_row',esc(sName(s)),num(a),num(v.fails))}</li>`}).join('')}</ul>`:''}`:`<p>${t('s_stats_none')}</p>`}
-   <div class="row"><button class="danger" id="sReset">${t('s_stats_reset')}</button></div></div>
+  <div class="card">${disc('st',t('s_stats'),`
+   ${disc('str',t('s_stats_rec'),recStats,'h4')}
+   ${disc('stt',t('s_stats_test'),tstStats,'h4')}
+   <div class="row"><button class="danger" id="sReset">${t('s_stats_reset')}</button></div>`)}</div>
   <div class="card"><div class="row"><button id="sAbout">${t('about_btn')}</button></div></div>
   <p class="small">${t('s_version')} ${num(VERSION)}</p>`;
+  P.querySelectorAll('.disc').forEach(b=>b.onclick=()=>{const o=b.getAttribute('aria-expanded')!=='true';S.open[b.dataset.k]=o;b.setAttribute('aria-expanded',o?'true':'false');document.getElementById(b.getAttribute('aria-controls')).hidden=!o});
   $('#sAbout').onclick=()=>{S.about=true;renderSettings();const h=$('#h-about');h&&h.focus()};
   const on=(id,f)=>{const n=$(id);if(n)n.onchange=e=>{f(e.target.value);saveSettings()}};
   on('#sLang',v=>{settings.lang=v;applyLang();renderAll()});
-  on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>settings.strict=v);
+  on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>{settings.strict=v;$('#sStrictNote').textContent=t('s_lv_'+v);announce(t('s_lv_'+v))});on('#sTestOpt',v=>settings.testOffer=v==='1');
   on('#sSlow',v=>settings.slow=+v);on('#sSil',v=>settings.silence=+v);on('#sSnd',v=>settings.sounds=v==='1');on('#sBtn',v=>{settings.btn=v;if(v!=='none')btnSound(v,true)});
   $('#sVol').oninput=e=>{settings.vol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vol)+'%');saveSettings()};$('#sVol').onchange=()=>btnSound(settings.btn==='none'?'drop':settings.btn,true);on('#sRec',v=>settings.reciter=v);
   $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
@@ -648,7 +762,7 @@ function renderSettings(){
     try{await ensureModel()}catch(e){}
     upd();announce(st.textContent);
   };
-  $('#sReset').onclick=()=>{stats={verses:{},words:{},sessions:[]};saveStats();announce(t('s_stats_confirm'));renderSettings()};
+  $('#sReset').onclick=()=>{stats={verses:{},words:{},sessions:[],tests:[],tverses:{},twords:{}};saveStats();announce(t('s_stats_confirm'));renderSettings()};
 }
 
 /* ---------- shell ---------- */
