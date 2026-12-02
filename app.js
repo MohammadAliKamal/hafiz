@@ -8,8 +8,9 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:''};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
+if(!settings.len){const c=settings.count;settings.len=c===0?'surah':[5,10,15,20].includes(c)?'v'+c:c===3?'v5':c===7?'v5':'v5'}
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
 let stats=JSON.parse(localStorage.getItem('hafiz.stats')||'{"verses":{},"words":{},"sessions":[]}');
 stats.tests=stats.tests||[];stats.tverses=stats.tverses||{};stats.twords=stats.twords||{};
@@ -20,7 +21,8 @@ const num=n=>lang()==='ar'?DIGITS(n):String(n);
 
 /* ---------- data ---------- */
 let Q=null;
-async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json()}return Q}
+let RUB=null;
+async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json()}if(!RUB){try{RUB=await (await fetch('data/rub.json')).json()}catch(e){RUB=[]}}return Q}
 const sName=s=>lang()==='ar'?Q[s-1].ar:Q[s-1].en;
 const audioUrl=(rec,s,a)=>`https://everyayah.com/data/${rec}/${pad3(s)}${pad3(a)}.mp3`;
 const AUDIO_CACHE='hafiz-audio';
@@ -227,7 +229,30 @@ const dueList=()=>Object.entries(stats.verses).filter(([k,v])=>v.due&&v.due<=Dat
 function surahOptions(sel){return Q.map(s=>`<option value="${s.n}"${s.n===sel?' selected':''}>${num(s.n)}. ${esc(lang()==='ar'?s.ar:s.en)}</option>`).join('')}
 function reciterOptions(sel){return RECITERS.map(r=>`<option value="${r[0]}"${r[0]===sel?' selected':''}>${esc(lang()==='ar'?r[1]:r[2])}</option>`).join('')}
 function verseOptions(s,sel){let h='';for(let i=1;i<=Q[s-1].a.length;i++)h+=`<option value="${i}"${i===sel?' selected':''}>${num(i)}</option>`;return h}
-function countOptions(sel,s){const opts=[3,5,7,10,15,20];let h=opts.map(n=>`<option value="${n}"${n===sel?' selected':''}>${num(n)}</option>`).join('');return h+`<option value="0"${sel===0?' selected':''}>${t('all_surah')}</option>`}
+const LEN_V=[5,10,15,20],LEN_H=[1,2,3,4,5,6,7,8];
+function countOptions(sel){
+  const v=LEN_V.map(n=>`<option value="v${n}"${sel==='v'+n?' selected':''}>${t('len_verses',num(n))}</option>`).join('');
+  const h=LEN_H.map(n=>`<option value="h${n}"${sel==='h'+n?' selected':''}>${t('len_h'+n)}</option>`).join('')+`<option value="surah"${sel==='surah'?' selected':''}>${t('all_surah')}</option>`;
+  return `<optgroup label="${t('len_g_verses')}">${v}</optgroup><optgroup label="${t('len_g_hizb')}">${h}</optgroup>`;
+}
+const posLT=(a,b)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<b[1]);
+const nextPos=(s,a)=>a<Q[s-1].a.length?[s,a+1]:(s<114?[s+1,1]:null);
+// Build the list of verses for a length choice, starting at surah s verse from.
+// Verses: that many verses, inside the surah. Hizb options: up to the k-th quarter-hizb boundary after the start (can cross surahs). Surah: to the end of the surah.
+function buildQueue(s,from,len){
+  const n=Q[s-1].a.length;from=Math.min(Math.max(1,from),n);const q=[];
+  if(/^h\d$/.test(len)&&RUB&&RUB.length>=241){
+    const k=+len.slice(1);let i=0;while(i<240&&!posLT([s,from],RUB[i]))i++;
+    const end=RUB[Math.min(i+k-1,240)];let p=[s,from];
+    while(p&&posLT(p,end)){q.push(p);p=nextPos(p[0],p[1])}
+    if(q.length)return q;
+  }
+  const cnt=len==='surah'||/^h\d$/.test(len)?n:+String(len).slice(1)||5;
+  for(let x=from;x<=Math.min(n,from+cnt-1);x++)q.push([s,x]);
+  return q;
+}
+const reviewCap=()=>/^v\d+$/.test(settings.len)?+settings.len.slice(1):20;
+function continueQueue(last){const nx=nextPos(last[0],last[1]);if(!nx)return null;settings.surah=nx[0];settings.from=nx[1];saveSettings();return buildQueue(nx[0],nx[1],settings.len)}
 
 function renderTasmiiSetup(){
   const P=$('#panel-tasmii');
@@ -238,7 +263,7 @@ function renderTasmiiSetup(){
   <div class="card">
    <label for="tSurah">${t('surah')}</label><select id="tSurah">${surahOptions(settings.surah)}</select>
    <label for="tFrom">${t('from_verse')}</label><select id="tFrom">${verseOptions(settings.surah,settings.from)}</select>
-   <label for="tCount">${t('per_session')}</label><select id="tCount">${countOptions(settings.count)}</select>
+   <label for="tCount">${t('per_session')}</label><select id="tCount">${countOptions(settings.len)}</select>
    <label for="tRec">${t('reciter')}</label><select id="tRec">${reciterOptions(settings.reciter)}</select>
    <div class="row"><button class="primary" id="tStart">${t('start')}</button></div>
    <div class="row"><button id="tReview" ${due?'':'disabled'}>${due?t('review_n',num(due)):t('review_none')}</button></div>
@@ -252,15 +277,13 @@ function renderTasmiiSetup(){
   </section>`;
   $('#tSurah').onchange=e=>{settings.surah=+e.target.value;settings.from=1;saveSettings();$('#tFrom').innerHTML=verseOptions(settings.surah,1)};
   $('#tFrom').onchange=e=>{settings.from=+e.target.value;saveSettings()};
-  $('#tCount').onchange=e=>{settings.count=+e.target.value;saveSettings()};
+  $('#tCount').onchange=e=>{settings.len=e.target.value;saveSettings()};
   $('#tRec').onchange=e=>{settings.reciter=e.target.value;saveSettings()};
   $('#tStart').onclick=()=>{
-    const s=settings.surah,n=Q[s-1].a.length,from=Math.min(settings.from,n),cnt=settings.count||n;
-    const queue=[];for(let a=from;a<Math.min(n,from+cnt-1)+1;a++)queue.push([s,a]);
-    startSession(queue);
+    startSession(buildQueue(settings.surah,settings.from,settings.len));
   };
   $('#tTest').onclick=()=>{if(ls.length)startTest(ls.map(x=>x.slice()))};
-  $('#tReview').onclick=()=>{const l=dueList().slice(0,settings.count||20);if(l.length)startSession(l)};
+  $('#tReview').onclick=()=>{const l=dueList().slice(0,reviewCap());if(l.length)startSession(l)};
   updateModelNote();
 }
 function updateModelNote(){
@@ -446,7 +469,7 @@ async function endSummary(run){
   const first=run.results.filter(r=>r.firstTry).length,weak=run.results.filter(r=>!r.firstTry);
   const P=$('#panel-tasmii');
   const last=run.queue[run.queue.length-1];
-  const canContinue=last&&run.queue.length&&Q[last[0]-1].a.length>last[1];
+  const canContinue=last&&run.queue.length&&!!nextPos(last[0],last[1]);
   P.innerHTML=`<div class="row"><button id="sumCancel">${t('sum_cancel')}</button></div><h2 id="sumHead" tabindex="-1">${t('sum_title')}</h2>
   <div class="card"><p>${t('sum_verses',num(run.results.length))}<br>${t('sum_first',num(first))}</p>
   <h3>${t('sum_weak')}</h3>${weak.length?'<ul>'+weak.map(w=>`<li>${esc(sName(w.s))} ${t('verse')} ${num(w.a)}</li>`).join('')+'</ul>':`<p>${t('sum_none')}</p>`}
@@ -454,7 +477,7 @@ async function endSummary(run){
   $('#sumNew').onclick=renderTasmiiSetup;
   $('#sumCancel').onclick=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&h.focus()};
   $('#sumClose').onclick=()=>{renderTasmiiSetup();const h=$('#panel-tasmii h2,#panel-tasmii h1');h&&(h.tabIndex=-1,h.focus())};
-  if(canContinue)$('#sumCont').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n=Q[last[0]-1].a.length,cnt=settings.count||n,q=[];for(let a=last[1]+1;a<=Math.min(n,last[1]+cnt);a++)q.push([last[0],a]);startSession(q)};
+  if(canContinue)$('#sumCont').onclick=()=>{const q=continueQueue(last);if(q&&q.length)startSession(q)};
   $('#sumHead').focus();
   const rv=document.createElement('section');rv.className='card';rv.setAttribute('aria-labelledby','rvq');
   rv.innerHTML=`<h3 id="rvq">${t('review_q')}</h3><div class="row"><button class="primary" id="rvYes">${t('yes')}</button><button id="rvNo">${t('no')}</button></div>`;
@@ -532,7 +555,7 @@ async function endTest(run){
   const n=run.results.length,good=run.results.filter(r=>r.ok).length,need=n<=4?n:Math.ceil(n*0.8),pass=good>=need;
   stats.tests.push({ts:Date.now(),n,ok:good,pass});saveStats();
   const last=run.queue[run.queue.length-1];
-  const canContinue=pass&&Q[last[0]-1].a.length>last[1];
+  const canContinue=pass&&!!nextPos(last[0],last[1]);
   const wrong=run.results.filter(r=>!r.ok);
   const P=$('#panel-tasmii');
   P.innerHTML=`<h2 id="tsHead" tabindex="-1">${t(pass?'test_res_pass':'test_res_fail')}</h2>
@@ -541,7 +564,7 @@ async function endTest(run){
   <div class="row">${pass?(canContinue?`<button class="primary" id="tsNext">${t('continue_next')}</button>`:''):`<button class="primary" id="tsRev">${t('test_back_review')}</button><button id="tsNew">${t('new_session')}</button>`}<button id="tsClose">${t('close')}</button></div></div>`;
   const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
   $('#tsClose').onclick=home;
-  if(pass&&canContinue)$('#tsNext').onclick=()=>{settings.surah=last[0];settings.from=last[1]+1;saveSettings();const n2=Q[last[0]-1].a.length,cnt=settings.count||n2,q=[];for(let x=last[1]+1;x<=Math.min(n2,last[1]+cnt);x++)q.push([last[0],x]);startSession(q)};
+  if(pass&&canContinue)$('#tsNext').onclick=()=>{const q=continueQueue(last);if(q&&q.length)startSession(q)};
   if(!pass){$('#tsRev').onclick=()=>startSession(run.queue.map(x=>x.slice()));$('#tsNew').onclick=home}
   $('#tsHead').focus();
   earcon.done();
@@ -804,5 +827,5 @@ if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{if(S.tab==='setti
   renderAll();showTab('tasmii',false);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   if(localStorage.getItem('hafiz.model')==='1')ensureModel().catch(()=>{}); // warm up when already downloaded
-  window.__hafiz={settings,judge,transcribe,capture,ensureModel,get modelState(){return modelState},startSession,Q:()=>Q};
+  window.__hafiz={buildQueue,settings,judge,transcribe,capture,ensureModel,get modelState(){return modelState},startSession,Q:()=>Q};
 })();

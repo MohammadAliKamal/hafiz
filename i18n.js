@@ -1,7 +1,7 @@
 export const T={
 ar:{
  app:'حافظ',tab_tasmii:'التسميع',tab_quran:'القرآن',tab_settings:'الإعدادات',tabs:'الأقسام',skip:'تخطي إلى المحتوى',
- surah:'السورة',from_verse:'البدء من الآية',per_session:'عدد آيات الحصة',all_surah:'كل السورة',reciter:'القارئ',start:'ابدأ التسميع',
+ surah:'السورة',from_verse:'البدء من الآية',per_session:'طول الحصة',len_g_verses:'عدد الآيات',len_g_hizb:'بالحزب',len_verses:n=>`${n} آيات`,len_h1:'ربع حزب',len_h2:'نصف حزب',len_h3:'ثلاث أرباع الحزب',len_h4:'حزب كامل',len_h5:'حزب وربع',len_h6:'حزب ونصف',len_h7:'حزب وثلاث أرباع',len_h8:'حزبين',all_surah:'كل السورة',reciter:'القارئ',start:'ابدأ التسميع',
  review_due:'مراجعة الآيات المستحقة',review_none:'لا توجد آيات مستحقة للمراجعة الآن',review_n:n=>`مراجعة الآيات المستحقة (${n})`,
  verse:'آية',of:'من',session_head:(s,a,i,n)=>`سورة ${s}، الآية ${a}، ${i} من ${n}`,
  st_resuming:'نكمل الآن',st_loading_model:'أجهز محرك التسميع الذكي، انتظر قليلا',st_model_pct:p=>`تحميل محرك التسميع ${p}٪`,st_model_ready:'محرك التسميع جاهز',
@@ -39,7 +39,7 @@ ar:{
 },
 en:{
  app:'Hafiz',tab_tasmii:'Recitation',tab_quran:'Quran',tab_settings:'Settings',tabs:'Sections',skip:'Skip to content',
- surah:'Surah',from_verse:'Start from verse',per_session:'Verses per lesson',all_surah:'Whole surah',reciter:'Reciter',start:'Start recitation',
+ surah:'Surah',from_verse:'Start from verse',per_session:'Lesson length',len_g_verses:'Number of verses',len_g_hizb:'By hizb',len_verses:n=>`${n} verses`,len_h1:'Quarter hizb',len_h2:'Half hizb',len_h3:'Three quarters of a hizb',len_h4:'One full hizb',len_h5:'One and a quarter hizb',len_h6:'One and a half hizb',len_h7:'One and three quarters hizb',len_h8:'Two hizb',all_surah:'Whole surah',reciter:'Reciter',start:'Start recitation',
  review_due:'Review due verses',review_none:'No verses are due for review now',review_n:n=>`Review due verses (${n})`,
  verse:'verse',of:'of',session_head:(s,a,i,n)=>`Surah ${s}, verse ${a}, ${i} of ${n}`,
  st_resuming:'Resuming',st_loading_model:'Preparing the smart recitation engine, please wait',st_model_pct:p=>`Downloading engine ${p}%`,st_model_ready:'Recitation engine ready',
