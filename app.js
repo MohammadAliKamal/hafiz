@@ -681,7 +681,6 @@ function setMediaSession(){
 /* ---------- settings tab ---------- */
 function renderAbout(P){
   const li=a=>a.map(x=>`<p>${esc(x)}</p>`).join('');
-  const guide=t('about_guide').map((g,i)=>`<section class="card" aria-labelledby="gd${i}"><h3 id="gd${i}">${esc(g[0])}</h3>${li(g[1])}</section>`).join('');
   P.innerHTML=`
   <div class="row"><button id="abBack">${t('about_back')}</button></div>
   <h2 id="h-about" tabindex="-1">${t('about_title')}</h2>
@@ -690,7 +689,6 @@ function renderAbout(P){
   <section class="card" aria-labelledby="ab3"><h3 id="ab3">${t('about_contact_h')}</h3>
    <p><a href="https://github.com/MohammadAliKamal" target="_blank" rel="noopener">${t('about_github')}: github.com/MohammadAliKamal</a></p>
    <p><a href="https://t.me/Dr_Mohammad_Kamal" target="_blank" rel="noopener">${t('about_telegram')}: t.me/Dr_Mohammad_Kamal</a></p></section>
-  <h2 id="ab4">${t('about_guide_h')}</h2>${guide}
   <div class="row"><button id="abBack2">${t('about_back')}</button></div>`;
   const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
   $('#abBack').onclick=back;$('#abBack2').onclick=back;
