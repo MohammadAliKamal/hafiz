@@ -40,10 +40,10 @@ function announce(text,assertive){
 
 /* ---------- audio ---------- */
 const A=new Audio();A.preload='auto';A.setAttribute('playsinline','');
-let pending=null,userPaused=false,onInterrupt=null;
-function stopAudio(){userPaused=true;try{A.pause()}catch(e){}userPaused=false;if(pending){const p=pending;pending=null;p.res('aborted')}}
+let pending=null,userPaused=false,onInterrupt=null,progAt=0;
+function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;if(pending){const p=pending;pending=null;p.res('aborted')}}
 function playSrc(src,rate=1){
-  stopAudio();
+  stopAudio();progAt=performance.now();
   return new Promise(res=>{
     pending={res};
     A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
@@ -54,7 +54,7 @@ function playSrc(src,rate=1){
   });
 }
 A.addEventListener('pause',()=>{
-  if(userPaused||!pending||A.ended)return;
+  if(userPaused||!pending||A.ended||performance.now()-progAt<1000)return; // iOS fires pause events late: ignore ones caused by our own stop/start
   if(A.duration&&A.currentTime>=A.duration-0.08)return;
   if(onInterrupt)onInterrupt(); // e.g. phone call
 });
@@ -96,7 +96,7 @@ function arVoice(){
 function ttsSay(text){
   if(window.HafizTTS&&HafizTTS.ready())return new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};window.__ttsEnd=f;setTimeout(f,12000);try{HafizTTS.speak(text,lang())}catch(e){f()}});
   return new Promise(res=>{
-    try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();
+    try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();try{speechSynthesis.resume()}catch(e){}
       const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=0.95;
       let done=false;const fin=()=>{if(!done){done=true;res()}};u.onend=fin;u.onerror=fin;setTimeout(fin,9000);speechSynthesis.speak(u)}catch(e){res()}
   });
@@ -158,7 +158,7 @@ function resample(buf,sr){
   for(let i=0;i<n;i++){const a=Math.floor(i*ratio),b=Math.min(buf.length,Math.floor((i+1)*ratio));let s=0;for(let k=a;k<b;k++)s+=buf[k];out[i]=s/Math.max(1,b-a)}
   return out;
 }
-async function capture({silence=settings.silence,maxSec=45,waitSec=10}={}){
+async function capture({silence=settings.silence,maxSec=45,waitSec=10,minVoice=0.4}={}){
   let stream;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){return {err:'mic'}}
   const C=window.AudioContext||window.webkitAudioContext;const ctx=new C();if(ctx.state==='suspended')try{await ctx.resume()}catch(e){}
@@ -183,7 +183,7 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10}={}){
       if(tt<0.5)floor=Math.min(floor,rms);
       const thr=Math.max(0.015,Math.min(floor,0.03)*2.5);
       if(rms>thr){if(voicedAt<0)voicedAt=tt;lastVoice=tt}
-      if(voicedAt>=0&&tt-lastVoice>silence&&lastVoice-voicedAt>0.4)finish('silence');
+      if(voicedAt>=0&&tt-lastVoice>silence&&lastVoice-voicedAt>minVoice)finish('silence');
       else if(voicedAt<0&&tt>waitSec)finish('nospeech');
       else if(tt>maxSec)finish('max');
     };
@@ -194,7 +194,7 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10}={}){
 /* ---------- state ---------- */
 const S={open:{},tab:'tasmii',paused:false,waiters:[],run:null,q:null};
 function stateOf(text){
-  const m=[['st_listen_reciter','reciter'],['st_your_turn','turn'],['st_recording','turn'],['st_judging','judging'],['st_correct','ok'],['st_wrong','bad'],['st_slow','slow'],['st_retest','turn'],['st_nohear','bad'],['st_paused','paused'],['st_next','ok']];
+  const m=[['st_listen_reciter','reciter'],['st_your_turn','turn'],['st_recording','turn'],['st_judging','judging'],['st_correct','ok'],['st_wrong','bad'],['st_slow','slow'],['st_retest','turn'],['st_nohear','bad'],['st_paused','paused'],['st_paused_v','paused'],['st_next','ok']];
   for(const [k,v] of m){for(const l of ['ar','en']){if(text.startsWith(T[l][k]))return v}}
   for(const v of Object.values(COACH_TXT))for(const [k,x] of Object.entries(v))if(text===x)return k.startsWith('correct')||k==='done'||k==='start'?'ok':k.startsWith('wrong')||k==='nohear'?'bad':k==='slow'?'slow':'turn';
   return '';
@@ -302,28 +302,33 @@ function act(a){
   try{speechSynthesis.cancel()}catch(e){}
 }
 function togglePause(){
-  const r=S.run;if(!r)return;
+  const r=S.run;
+  if(!r){if($('#bPause')&&S.tab==='tasmii'){S.paused=false;stopAudio();renderTasmiiSetup()}return}
   if(!S.paused){
     S.paused=true;$('#bPause').textContent=t('b_resume');
-    userPaused=true;try{A.pause()}catch(e){}userPaused=false;
-    try{speechSynthesis.pause()}catch(e){}
+    progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;
+    try{speechSynthesis.cancel()}catch(e){} // iOS cannot reliably pause/resume speech; end it so the flow never waits on it
     if(cap)cap.stop('paused');
-    setStatus(t('st_paused'));
+    setStatus(t(settings.control==='voice'?'st_paused_v':'st_paused'));
     if(settings.control==='voice')voiceResumeLoop(r);
   }else{
     S.paused=false;$('#bPause').textContent=t('b_pause');setStatus(t('st_resuming'),true);
-    try{speechSynthesis.resume()}catch(e){}
-    if(pending&&A.paused)A.play().catch(()=>{});
+    if(cap)cap.stop('resume'); // drop the voice-command listener so the next turn has the mic to itself
+    try{speechSynthesis.resume();if(speechSynthesis.paused)speechSynthesis.cancel()}catch(e){}
+    if(pending&&A.paused){progAt=performance.now();A.play().catch(()=>{if(pending){const p=pending;pending=null;p.res('ended')}})}
     S.waiters.splice(0).forEach(f=>f());
+    // watchdog: if the paused sound could not continue, finish it so the lesson goes on
+    setTimeout(()=>{if(!S.paused&&pending&&A.paused){const p=pending;pending=null;p.res('ended')}},1500);
   }
 }
 async function voiceResumeLoop(run){
   while(S.paused&&!run.ended){
-    const c=await capture({waitSec:30,silence:1});
+    const c=await capture({waitSec:6,silence:0.7,minVoice:0.08,maxSec:8});
     if(!S.paused)break;
     if(c&&c.voiced){
       try{const r=await transcribe(c.audio);if(matchCommand(r.text,['resume','next'])&&S.paused){togglePause();break}}catch(e){}
     }else if(c&&c.err){break}
+    if(S.paused&&!run.ended)await sleep(150);
   }
 }
 onInterrupt=()=>{ // phone call or system paused the audio
@@ -341,7 +346,7 @@ async function startSession(queue){
   setMediaSession();
   if(modelState!=='ready'){
     setStatus(t('st_loading_model'));
-    const un=()=>{if(modelState==='loading')setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
+    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
     try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
     modelListeners.delete(un);
   }
@@ -491,7 +496,7 @@ async function startTest(queue){
   if(run.ended||S.run!==run)return;
   if(modelState!=='ready'){
     setStatus(t('st_loading_model'));
-    const un=()=>{if(modelState==='loading')setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
+    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
     try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
     modelListeners.delete(un);
   }
