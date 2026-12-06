@@ -1,0 +1,35 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Stage web assets into the app bundle
+        run: |
+          mkdir -p ios/Web
+          cp -r index.html style.css app.js judge.js worker.js i18n.js manifest.webmanifest sw.js vendor data coach icons ios/Web/
+
+      - name: Generate the Xcode project
+        run: cd ios && xcodegen
+
+      - name: Run fastlane
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: fastlane beta
+
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: build/Hafiz.ipa
