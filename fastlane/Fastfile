@@ -24,7 +24,6 @@ platform :ios do
     require "base64"
     File.write(key_file, Base64.decode64(ENV["ASC_KEY_CONTENT"]))
     build_number = (ENV["GITHUB_RUN_NUMBER"] || "1").to_i + 100
-    increment_build_number(build_number: build_number, xcodeproj: PROJECT)
     build_app(
       project: PROJECT,
       scheme: "Hafiz",
@@ -32,8 +31,8 @@ platform :ios do
       clean: true,
       output_directory: "build",
       output_name: "Hafiz.ipa",
-      xcargs: "-allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}",
-      export_xcargs: "-allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+      xcargs: "CURRENT_PROJECT_VERSION=#{build_number} -allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}",
+      export_xcargs: "CURRENT_PROJECT_VERSION=#{build_number} -allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
     )
     upload_to_testflight(
       api_key: api_key,

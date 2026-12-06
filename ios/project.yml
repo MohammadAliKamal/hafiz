@@ -30,8 +30,8 @@ targets:
       properties:
         CFBundleName: Hafiz
         CFBundleDisplayName: المحفظ
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: ar
         NSMicrophoneUsageDescription: يُستخدم الميكروفون لسماع تلاوتك وتصحيحها
         CFBundleLocalizations:
