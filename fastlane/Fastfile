@@ -3,7 +3,7 @@ require "fileutils"
 default_platform(:ios)
 
 APP_ID = "io.github.mohammadalikamal.hafiz"
-APP_NAME = "حافظ"
+APP_NAME = "المحفظ"
 PROJECT = "ios/Hafiz.xcodeproj"
 
 def asc_key
