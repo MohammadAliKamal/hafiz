@@ -29,7 +29,7 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleName: Hafiz
-        CFBundleDisplayName: المحفظ
+        CFBundleDisplayName: حافظ
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: ar
