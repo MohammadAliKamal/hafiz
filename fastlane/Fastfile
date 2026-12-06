@@ -1,4 +1,6 @@
 require "fileutils"
+require "securerandom"
+require "base64"
 
 default_platform(:ios)
 
@@ -17,28 +19,38 @@ def asc_key
 end
 
 platform :ios do
-  desc "Build with cloud-managed signing and upload to TestFlight"
+  desc "Create a temporary distribution cert and profile, build and upload to TestFlight"
   lane :beta do
     api_key = asc_key
-    key_file = File.expand_path("AuthKey.p8")
-    require "base64"
-    File.write(key_file, Base64.decode64(ENV["ASC_KEY_CONTENT"]))
     build_number = (ENV["GITHUB_RUN_NUMBER"] || "1").to_i + 100
-    build_app(
-      project: PROJECT,
-      scheme: "Hafiz",
-      export_method: "app-store",
-      clean: true,
-      output_directory: "build",
-      output_name: "Hafiz.ipa",
-      xcargs: "CURRENT_PROJECT_VERSION=#{build_number} -allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}",
-      export_xcargs: "CURRENT_PROJECT_VERSION=#{build_number} -allowProvisioningUpdates -authenticationKeyPath #{key_file} -authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
-    )
-    upload_to_testflight(
-      api_key: api_key,
-      ipa: "build/Hafiz.ipa",
-      skip_waiting_for_build_processing: true,
-      notify_external_testers: false
-    )
+    keychain_name = "ci.keychain"
+    keychain_password = SecureRandom.hex(16)
+    cert_id = nil
+    begin
+      create_keychain(name: keychain_name, password: keychain_password, default_keychain: true, unlock: true, timeout: 3600, lock_when_sleeps: false)
+      get_certificates(api_key: api_key, keychain_path: File.expand_path("~/Library/Keychains/#{keychain_name}-db"), keychain_password: keychain_password, output_path: "build/signing")
+      cert_id = lane_context[SharedValues::CERT_CERTIFICATE_ID]
+      get_provisioning_profile(api_key: api_key, app_identifier: APP_ID, force: true, output_path: "build/signing")
+      uuid = lane_context[SharedValues::SIGH_UUID]
+      update_code_signing_settings(use_automatic_signing: false, path: PROJECT, team_id: "2WWMQW5TF5", code_sign_identity: "Apple Distribution", profile_uuid: uuid)
+      build_app(
+        project: PROJECT,
+        scheme: "Hafiz",
+        export_method: "app-store",
+        clean: true,
+        output_directory: "build",
+        output_name: "Hafiz.ipa",
+        xcargs: "CURRENT_PROJECT_VERSION=#{build_number}"
+      )
+      upload_to_testflight(api_key: api_key, ipa: "build/Hafiz.ipa", skip_waiting_for_build_processing: true, notify_external_testers: false)
+    ensure
+      begin
+        Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key: Base64.decode64(ENV["ASC_KEY_CONTENT"]))
+        Spaceship::ConnectAPI::Certificate.get(certificate_id: cert_id).delete! if cert_id
+      rescue => e
+        UI.important("cert cleanup skipped: #{e}")
+      end
+      delete_keychain(name: keychain_name) rescue nil
+    end
   end
 end
