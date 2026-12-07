@@ -1,5 +1,5 @@
 import {T,RECITERS,DIGITS} from './i18n.js';
-import {judge,matchCommand,norm} from './judge.js';
+import {judge,matchCommand,norm,buildSegRef,segPass,badVerses,reachedEnd,makeChunker} from './judge.js';
 
 export const VERSION=1;
 const $=(s,r=document)=>r.querySelector(s);
@@ -8,10 +8,15 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:''};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',hlen:'h1'};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
 if(!settings.len){const c=settings.count;settings.len=c===0?'surah':[5,10,15,20].includes(c)?'v'+c:c===3?'v5':c===7?'v5':'v5'}
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
+// older versions kept verse counts and hizb sizes in one list
+if(/^h\d$/.test(settings.len)){settings.mode='h';settings.hlen='h'+Math.min(4,Math.max(1,+settings.len[1]));settings.len='v5'}
+if(!/^(v\d+|surah)$/.test(settings.len))settings.len='v5';
+if(!/^h[1-4]$/.test(settings.hlen))settings.hlen='h1';
+if(settings.mode!=='h')settings.mode='v';
 let stats=JSON.parse(localStorage.getItem('hafiz.stats')||'{"verses":{},"words":{},"sessions":[]}');
 stats.tests=stats.tests||[];stats.tverses=stats.tverses||{};stats.twords=stats.twords||{};
 const saveStats=()=>localStorage.setItem('hafiz.stats',JSON.stringify(stats));
@@ -190,6 +195,8 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10,minVoice=0
       else if(tt>maxSec)finish('max');
     };
     cap={stop:r=>finish(r||'manual')};
+    let lastCb=Date.now();const wd=setInterval(()=>{if(done)return clearInterval(wd);if(Date.now()-lastCb>6000)finish('stalled')},1000);
+    const prev=proc.onaudioprocess;proc.onaudioprocess=e=>{lastCb=Date.now();prev(e)};
   });
 }
 
@@ -229,11 +236,12 @@ const dueList=()=>Object.entries(stats.verses).filter(([k,v])=>v.due&&v.due<=Dat
 function surahOptions(sel){return Q.map(s=>`<option value="${s.n}"${s.n===sel?' selected':''}>${num(s.n)}. ${esc(lang()==='ar'?s.ar:s.en)}</option>`).join('')}
 function reciterOptions(sel){return RECITERS.map(r=>`<option value="${r[0]}"${r[0]===sel?' selected':''}>${esc(lang()==='ar'?r[1]:r[2])}</option>`).join('')}
 function verseOptions(s,sel){let h='';for(let i=1;i<=Q[s-1].a.length;i++)h+=`<option value="${i}"${i===sel?' selected':''}>${num(i)}</option>`;return h}
-const LEN_V=[5,10,15,20],LEN_H=[1,2,3,4,5,6,7,8];
-function countOptions(sel){
-  const v=LEN_V.map(n=>`<option value="v${n}"${sel==='v'+n?' selected':''}>${t('len_verses',num(n))}</option>`).join('');
-  const h=LEN_H.map(n=>`<option value="h${n}"${sel==='h'+n?' selected':''}>${t('len_h'+n)}</option>`).join('')+`<option value="surah"${sel==='surah'?' selected':''}>${t('all_surah')}</option>`;
-  return `<optgroup label="${t('len_g_verses')}">${v}</optgroup><optgroup label="${t('len_g_hizb')}">${h}</optgroup>`;
+const LEN_V=[5,10,15,20];
+function verseLenOptions(sel){
+  return LEN_V.map(n=>`<option value="v${n}"${sel==='v'+n?' selected':''}>${t('len_verses',num(n))}</option>`).join('')+`<option value="surah"${sel==='surah'?' selected':''}>${t('all_surah')}</option>`;
+}
+function hizbLenOptions(sel){
+  return [1,2,3,4].map(n=>`<option value="h${n}"${sel==='h'+n?' selected':''}>${t('len_h'+n)}</option>`).join('');
 }
 const posLT=(a,b)=>a[0]<b[0]||(a[0]===b[0]&&a[1]<b[1]);
 const nextPos=(s,a)=>a<Q[s-1].a.length?[s,a+1]:(s<114?[s+1,1]:null);
@@ -263,7 +271,8 @@ function renderTasmiiSetup(){
   <div class="card">
    <label for="tSurah">${t('surah')}</label><select id="tSurah">${surahOptions(settings.surah)}</select>
    <label for="tFrom">${t('from_verse')}</label><select id="tFrom">${verseOptions(settings.surah,settings.from)}</select>
-   <label for="tCount">${t('per_session')}</label><select id="tCount">${countOptions(settings.len)}</select>
+   <label for="tMode">${t('mode_label')}</label><select id="tMode"><option value="v"${settings.mode==='v'?' selected':''}>${t('mode_v')}</option><option value="h"${settings.mode==='h'?' selected':''}>${t('mode_h')}</option></select>
+   <label for="tCount" id="tCountL">${t(settings.mode==='h'?'seg_size':'per_session')}</label><select id="tCount">${settings.mode==='h'?hizbLenOptions(settings.hlen):verseLenOptions(settings.len)}</select>
    <label for="tRec">${t('reciter')}</label><select id="tRec">${reciterOptions(settings.reciter)}</select>
    <div class="row"><button class="primary" id="tStart">${t('start')}</button></div>
    <div class="row"><button id="tReview" ${due?'':'disabled'}>${due?t('review_n',num(due)):t('review_none')}</button></div>
@@ -277,10 +286,12 @@ function renderTasmiiSetup(){
   </section>`;
   $('#tSurah').onchange=e=>{settings.surah=+e.target.value;settings.from=1;saveSettings();$('#tFrom').innerHTML=verseOptions(settings.surah,1)};
   $('#tFrom').onchange=e=>{settings.from=+e.target.value;saveSettings()};
-  $('#tCount').onchange=e=>{settings.len=e.target.value;saveSettings()};
+  $('#tMode').onchange=e=>{settings.mode=e.target.value==='h'?'h':'v';saveSettings();$('#tCountL').textContent=t(settings.mode==='h'?'seg_size':'per_session');$('#tCount').innerHTML=settings.mode==='h'?hizbLenOptions(settings.hlen):verseLenOptions(settings.len)};
+  $('#tCount').onchange=e=>{if(settings.mode==='h')settings.hlen=e.target.value;else settings.len=e.target.value;saveSettings()};
   $('#tRec').onchange=e=>{settings.reciter=e.target.value;saveSettings()};
   $('#tStart').onclick=()=>{
-    startSession(buildQueue(settings.surah,settings.from,settings.len));
+    if(settings.mode==='h')startHizb(settings.surah,settings.from,+settings.hlen.slice(1));
+    else startSession(buildQueue(settings.surah,settings.from,settings.len));
   };
   $('#tTest').onclick=()=>{if(ls.length)startTest(ls.map(x=>x.slice()))};
   $('#tReview').onclick=()=>{const l=dueList().slice(0,reviewCap());if(l.length)startSession(l)};
@@ -571,6 +582,167 @@ async function endTest(run){
   await coachSay(pass?'test_pass':'test_fail',false);
 }
 
+
+/* ---------- continuous recitation by hizb parts ---------- */
+async function captureLive(seg,{endSilence=7,waitSec=20,maxSec=1800}={}){
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){return {err:'mic'}}
+  const C=window.AudioContext||window.webkitAudioContext;const ctx=new C();if(ctx.state==='suspended')try{await ctx.resume()}catch(e){}
+  const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),mute=ctx.createGain();mute.gain.value=0;
+  src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+  const sr=ctx.sampleRate,ck=makeChunker({endSilence,waitSec,maxSec,done:()=>seg.done()});
+  return new Promise(res=>{
+    let done=false;
+    const finish=reason=>{
+      if(done)return;done=true;cap=null;
+      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}
+      const c=ck.flush();if(c&&c.length>8000)seg.add(c); // keep what was said, also when paused
+      if(ck.voiced)seg.voiced=true;
+      res({reason,paused:reason==='paused',act:reason==='act'});
+    };
+    proc.onaudioprocess=e=>{
+      if(done)return;
+      const d=e.inputBuffer.getChannelData(0);
+      let q=0;for(let i=0;i<d.length;i++)q+=d[i]*d[i];const rms=Math.sqrt(q/d.length);
+      const f=sr===16000?Float32Array.from(d):resample(d,sr);
+      const r=ck.push(f,rms);
+      if(r.voiced)seg.voiced=true;
+      if(r.chunk)seg.add(r.chunk);
+      if(r.end)finish(r.end);
+    };
+    cap={stop:r=>finish(r||'manual')};
+    // if the microphone stops delivering sound (call, route change), do not wait forever
+    let lastCb=Date.now();const wd=setInterval(()=>{if(done)return clearInterval(wd);if(Date.now()-lastCb>6000)finish('stalled')},1000);
+    const prev=proc.onaudioprocess;proc.onaudioprocess=e=>{lastCb=Date.now();prev(e)};
+  });
+}
+function newSeg(ref){
+  const seg={ref,texts:[],jobs:[],pending:0,fail:0,cov:false,voiced:false,
+    add(chunk){
+      const i=seg.texts.length;seg.texts.push('');seg.pending++;
+      seg.jobs.push(transcribe(chunk).then(r=>{seg.texts[i]=(r&&r.text)||''}).catch(()=>{seg.fail++}).finally(()=>{seg.pending--;seg.cov=reachedEnd(ref.words,seg.texts.join(' '))}));
+    },
+    done(){return seg.pending===0&&seg.cov}
+  };
+  return seg;
+}
+async function say(text){
+  setStatus(text,true);
+  if(settings.coach==='off'){announce(text);return}
+  await ttsSay(text);
+}
+const posName=p=>`${sName(p[0])}، ${t('verse')} ${num(p[1])}`;
+// What the reciter says after a part: for each verse with mistakes, the wrong and the missing words.
+function hzErrParts(j,ref){
+  const by=new Map();
+  (j.words||[]).forEach((w,i)=>{if(w&&!w.ok&&ref.verseOf[i]){const k=ref.verseOf[i].join(':');if(!by.has(k))by.set(k,{v:ref.verseOf[i],wr:[],ms:[]});(w.kind==='missing'?by.get(k).ms:by.get(k).wr).push(w.ref)}});
+  const list=[...by.values()],out=[];
+  for(const e of list.slice(0,5)){
+    const parts=[];
+    if(e.wr.length)parts.push(t('say_wrong')+': '+e.wr.slice(0,4).join('، '));
+    if(e.ms.length)parts.push(t('say_missing')+': '+e.ms.slice(0,4).join('، '));
+    out.push(posName(e.v)+'. '+parts.join('. '));
+  }
+  if(list.length>5)out.push(t('hz_more'));
+  return out;
+}
+async function recordSegment(run,seg){
+  setStatus(t('hz_turn'));earcon.listen();await sleep(250);
+  $('#bStopRec').hidden=false;
+  let out='done';
+  for(;;){
+    await gate(run);if(run.ended){out='end';break}
+    const c=await captureLive(seg);
+    if(run.ended){out='end';break}
+    if(c.err==='mic'){announce(t('st_mic_denied'),true);setStatus(t('st_mic_denied'),true);S.paused=true;$('#bPause').textContent=t('b_resume');continue}
+    if(c.paused)continue;
+    if(c.act){const x=run.act;run.act=null;if(x==='end'){run.ended=true;out='end';break}continue}
+    break;
+  }
+  $('#bStopRec').hidden=true;
+  if(out==='end')return out;
+  if(!seg.voiced)return 'nospeech';
+  setStatus(t('st_judging'));
+  await Promise.all(seg.jobs);
+  return 'done';
+}
+async function startHizb(s0,a0,k){
+  audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
+  S.paused=false;
+  const run={id:Date.now(),ended:false,act:null,queue:[],results:[],hz:true,segs:[]};S.run=run;
+  renderSessionShell();
+  for(const id of ['bRepeat','bNext','bHide']){const b=$('#'+id);if(b)b.hidden=true}
+  $('#bEnd').textContent=t('hz_b_end');$('#bStopRec').textContent=t('hz_b_done');
+  await loadCoachIndex();
+  if(run.ended||S.run!==run)return;
+  if(modelState!=='ready'){
+    setStatus(t('st_loading_model'));
+    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
+    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
+    modelListeners.delete(un);
+  }
+  setMediaSession();
+  $('#sessHead').focus();
+  let pos=[s0,Math.min(Math.max(1,a0),Q[s0-1].a.length)],idx=0,retries=0;
+  while(!run.ended&&pos){
+    const queue=buildQueue(pos[0],pos[1],'h'+k);if(!queue.length)break;
+    const first=queue[0],last=queue[queue.length-1];
+    idx++;
+    $('#sessHead').textContent=t('hz_head',t('len_h'+k),num(idx),posName(first),posName(last));
+    $('#sessVerse').textContent='';$('#sessWords').innerHTML='';$('#sessAttempt').textContent='';
+    announce($('#sessHead').textContent);
+    const ref=buildSegRef(Q,queue),seg=newSeg(ref);
+    if(idx===1)await say(t('hz_start'));
+    if(run.ended)break;
+    const r=await recordSegment(run,seg);
+    if(run.ended||r==='end')break;
+    if(r==='nospeech'){
+      if(run.segs.length||retries>=1)break; // finished earlier, or nothing said twice
+      retries++;idx--;await say(t('st_nohear'));continue;
+    }
+    if(seg.fail&&!seg.texts.join('').trim()){announce(t('err_generic'),true);idx--;continue}
+    await sleep(0); // let the screen breathe before the long comparison
+    const j=judge(ref.text,seg.texts.join(' '),settings.strict);
+    const partial=j.score<0.5; // stopped long before the end of the part
+    const ok=!partial&&segPass(j,settings.strict),bv=badVerses(j,ref.verseOf);
+    for(const w of (j.words||[]))if(w&&!w.ok)stats.twords[w.ref]=(stats.twords[w.ref]||0)+1;
+    run.segs.push({idx,k,first,last,ok,partial,bad:j.bad,verses:bv});
+    run.results.push(...queue.map(x=>({s:x[0],a:x[1],ok})));
+    const nx=partial?null:nextPos(last[0],last[1]);
+    const np=partial?first:nx;
+    if(np){settings.surah=np[0];settings.from=np[1];saveSettings()}
+    if(partial){earcon.bad();await say(t('hz_partial'));break}
+    const parts=hzErrParts(j,ref);
+    if(ok){earcon.ok();$('#sessAttempt').textContent=t('hz_seg_ok');await say(t('hz_seg_ok'))}
+    else{
+      earcon.bad();$('#sessAttempt').textContent=t('hz_seg_bad',num(j.bad),parts.join('. '));
+      await say(t('hz_seg_bad0',num(j.bad)));
+      for(const p of parts){if(run.ended)break;await say(p)} // one short sentence at a time so none is cut off
+    }
+    if(run.ended)break;
+    if(!nx){await say(t('hz_end_quran'));break}
+    pos=nx;
+    await say(t('hz_continue'));
+  }
+  const ended=run.ended;
+  if(S.run===run){S.run=null;S.paused=false;stopAudio();try{speechSynthesis.cancel()}catch(e){}}
+  if(run.segs.length){stats.sessions.push({ts:Date.now(),n:run.results.length});saveStats();hzSummary(run);return}
+  renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus());
+}
+function hzSummary(run){
+  earcon.done();
+  const P=$('#panel-tasmii'),n=run.segs.length,good=run.segs.filter(x=>x.ok).length;
+  const lastSeg=run.segs[n-1],more=lastSeg.partial||!!nextPos(lastSeg.last[0],lastSeg.last[1]);
+  P.innerHTML=`<h2 id="hzHead" tabindex="-1">${t('hz_sum_title')}</h2>
+  <div class="card"><p>${t('hz_sum',num(n),num(good))}</p>
+  <ul>${run.segs.map(x=>`<li>${t('len_h'+x.k)} ${num(x.idx)}: ${esc(posName(x.first))} - ${esc(posName(x.last))}. ${x.partial?t('hz_sum_partial'):x.ok?t('hz_sum_ok'):t('hz_sum_err',num(x.bad))+(x.verses.length?' ('+esc(x.verses.slice(0,6).map(posName).join('، '))+')':'')}</li>`).join('')}</ul>
+  <div class="row">${more?`<button class="primary" id="hzCont">${t('hz_cont')}</button>`:''}<button id="hzClose">${t('close')}</button></div></div>`;
+  const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
+  $('#hzClose').onclick=home;
+  if(more)$('#hzCont').onclick=()=>startHizb(settings.surah,settings.from,run.segs[n-1].k);
+  $('#hzHead').focus();
+}
+
 /* ---------- Quran tab ---------- */
 function renderQuran(){
   const P=$('#panel-quran');
@@ -814,6 +986,11 @@ function showTab(name,focus){
 window.__goBack=function(){
   try{
     if(S.about){S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus();return true}
+    if(S.tab==='tasmii'){
+      if(S.run){act('end');return true}
+      const c=$('#hzClose')||$('#sumClose')||$('#tsClose');if(c){c.click();return true}
+      return false;
+    }
     if(S.tab!=='tasmii'){showTab('tasmii',true);return true}
   }catch(e){}
   return false;
