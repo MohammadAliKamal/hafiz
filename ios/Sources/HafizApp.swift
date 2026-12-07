@@ -12,6 +12,11 @@ enum AudioRoute {
     }
     static func speaker() {
         let s = AVAudioSession.sharedInstance()
+        // WebKit may have switched the category after the mic was used: restore it once, only if changed.
+        if s.category != .playAndRecord || !s.categoryOptions.contains(.defaultToSpeaker) {
+            try? s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try? s.setActive(true)
+        }
         if s.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
             try? s.overrideOutputAudioPort(.speaker)
         }

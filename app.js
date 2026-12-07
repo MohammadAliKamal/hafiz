@@ -50,7 +50,7 @@ const A=new Audio();A.preload='auto';A.setAttribute('playsinline','');
 let pending=null,userPaused=false,onInterrupt=null,progAt=0;
 function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;if(pending){const p=pending;pending=null;p.res('aborted')}}
 function playSrc(src,rate=1){
-  stopAudio();progAt=performance.now();
+  toSpeaker(true);stopAudio();progAt=performance.now();
   return new Promise(res=>{
     pending={res};
     A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
@@ -101,7 +101,7 @@ function arVoice(){
   return list.find(v=>v.name===settings.deviceVoice)||list[0]||null;
 }
 function ttsSay(text){
-  if(window.HafizTTS&&HafizTTS.ready())return new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};window.__ttsEnd=f;setTimeout(f,12000);try{HafizTTS.speak(text,lang())}catch(e){f()}});
+  if(window.HafizTTS&&HafizTTS.ready())return new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};window.__ttsEnd=f;setTimeout(f,40000);try{HafizTTS.speak(text,lang())}catch(e){f()}});
   return new Promise(res=>{
     try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();try{speechSynthesis.resume()}catch(e){}
       const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=0.95;
@@ -159,7 +159,13 @@ async function transcribe(audio){
 
 /* ---------- microphone capture with silence detection ---------- */
 let cap=null;
-function toSpeaker(){try{const h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.route;if(h){h.postMessage(1);setTimeout(()=>{try{h.postMessage(1)}catch(e){}},600)}}catch(e){}}
+window.HafizTTS={
+  ready(){return !!(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.tts)},
+  speak(text,l){webkit.messageHandlers.tts.postMessage({cmd:'speak',text:text,lang:l})},
+  stop(){webkit.messageHandlers.tts.postMessage({cmd:'stop'})}
+};
+function ttsStop(){try{if(window.HafizTTS.ready())window.HafizTTS.stop()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
+function toSpeaker(once){try{const h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.route;if(h){h.postMessage(1);if(!once)setTimeout(()=>{try{h.postMessage(1)}catch(e){}},600)}}catch(e){}}
 function resample(buf,sr){
   if(sr===16000)return buf;
   const ratio=sr/16000,n=Math.floor(buf.length/ratio),out=new Float32Array(n);
@@ -334,7 +340,7 @@ function act(a){
   if(a==='end'){r.ended=true;r.act='end';S.paused=false;S.waiters.splice(0).forEach(f=>f())}else r.act=a;
   if(S.paused){S.paused=false;S.waiters.splice(0).forEach(f=>f());const b=$('#bPause');if(b)b.textContent=t('b_pause')}
   stopAudio();if(cap)cap.stop('act');
-  try{speechSynthesis.cancel()}catch(e){}
+  ttsStop();
 }
 function togglePause(){
   const r=S.run;
@@ -342,7 +348,7 @@ function togglePause(){
   if(!S.paused){
     S.paused=true;$('#bPause').textContent=t('b_resume');
     progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;
-    try{speechSynthesis.cancel()}catch(e){} // iOS cannot reliably pause/resume speech; end it so the flow never waits on it
+    ttsStop(); // iOS cannot reliably pause/resume speech; end it so the flow never waits on it
     if(cap)cap.stop('paused');
     setStatus(t(settings.control==='voice'?'st_paused_v':'st_paused'));
     if(settings.control==='voice')voiceResumeLoop(r);
@@ -498,8 +504,8 @@ async function endSummary(run){
     if(settings.testOffer&&run.results.length){stats.last&&(stats.last.v=run.results.map(r=>[r.s,r.a]));renderTasmiiSetup();const h=$('#h-test');h&&h.focus();await coachSay('goto_test',false)}
     else{renderTasmiiSetup();const h=$('#h-tasmii');h&&h.focus()}
   };
-  $('#rvYes').onclick=async()=>{stopAudio();try{speechSynthesis.cancel()}catch(e){};await replayRun(run);if(!S.run)await afterReview()};
-  $('#rvNo').onclick=()=>{stopAudio();try{speechSynthesis.cancel()}catch(e){};afterReview()};
+  $('#rvYes').onclick=async()=>{stopAudio();ttsStop();;await replayRun(run);if(!S.run)await afterReview()};
+  $('#rvNo').onclick=()=>{stopAudio();ttsStop();;afterReview()};
   await coachSay('done',false);
   if($('#rvq')){await coachSay('review_ask',false)}
 }
@@ -712,7 +718,16 @@ async function startHizb(s0,a0,k){
     const nx=partial?null:nextPos(last[0],last[1]);
     const np=partial?first:nx;
     if(np){settings.surah=np[0];settings.from=np[1];saveSettings()}
-    if(partial){earcon.bad();await say(t('hz_partial'));break}
+    if(partial){
+      earcon.bad();await say(t('hz_partial'));
+      let li=-1,bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-1;if(cs>bs){bs=cs;li=i}}); // stop point = end of the best-scoring prefix
+      if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})} // finish that verse
+      const jw={words:(j.words||[]).map((w,i)=>i<=li?w:null)},pp=hzErrParts(jw,ref);
+      const nb=jw.words.filter(w=>w&&!w.ok).length;
+      if(li>=0&&ref.verseOf[li])await say(t('hz_stopped',posName(ref.verseOf[li])));
+      if(!pp.length)await say(t('hz_part_ok'));
+      else{await say(t('hz_seg_bad0',num(nb)));for(const p of pp){await say(p)}}
+      break}
     const parts=hzErrParts(j,ref);
     if(ok){earcon.ok();$('#sessAttempt').textContent=t('hz_seg_ok');await say(t('hz_seg_ok'))}
     else{
@@ -726,7 +741,7 @@ async function startHizb(s0,a0,k){
     await say(t('hz_continue'));
   }
   const ended=run.ended;
-  if(S.run===run){S.run=null;S.paused=false;stopAudio();try{speechSynthesis.cancel()}catch(e){}}
+  if(S.run===run){S.run=null;S.paused=false;stopAudio();ttsStop();}
   if(run.segs.length){stats.sessions.push({ts:Date.now(),n:run.results.length});saveStats();hzSummary(run);return}
   renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus());
 }

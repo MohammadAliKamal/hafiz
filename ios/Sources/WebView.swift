@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import AVFoundation
 
 // VoiceOver two-finger scrub (Escape gesture) = go back inside the app.
 final class A11yWebView: WKWebView {
@@ -20,6 +21,7 @@ struct WebView: UIViewRepresentable {
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(context.coordinator, name: "route")
+        cfg.userContentController.add(context.coordinator, name: "tts")
         let wv = A11yWebView(frame: .zero, configuration: cfg)
         wv.uiDelegate = context.coordinator
         wv.navigationDelegate = context.coordinator
@@ -35,13 +37,63 @@ struct WebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, AVSpeechSynthesizerDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
         weak var webView: WKWebView?
         private var downloadDest: URL?
 
-        // JS asks for the loudspeaker route after the mic stops.
+        // Offline Arabic speech through the system voices (AVSpeechSynthesizer), played on the loudspeaker.
+        private let synth = AVSpeechSynthesizer()
+        private var current: AVSpeechUtterance?
+
+        private func jsDone() {
+            webView?.evaluateJavaScript("window.__ttsEnd && window.__ttsEnd()") { _, _ in }
+        }
+
+        // Prefer a male Arabic voice (Majed / Tarik style), highest quality installed.
+        private func pickVoice(_ lang: String) -> AVSpeechSynthesisVoice? {
+            if lang != "ar" { return AVSpeechSynthesisVoice(language: "en-US") }
+            let vs = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("ar") }
+            let male = ["majed", "maged", "tarik", "tarek", "hamed", "ماجد", "طارق", "حامد"]
+            func score(_ v: AVSpeechSynthesisVoice) -> Int {
+                let n = v.name.lowercased()
+                var sc = v.quality.rawValue * 10
+                if male.contains(where: { n.contains($0) }) { sc += 100 }
+                if v.language == "ar-SA" { sc += 1 }
+                return sc
+            }
+            return vs.max(by: { score($0) < score($1) }) ?? AVSpeechSynthesisVoice(language: "ar-SA")
+        }
+
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            if m.name == "tts", let d = m.body as? [String: Any] {
+                let cmd = d["cmd"] as? String ?? ""
+                if cmd == "stop" {
+                    current = nil
+                    synth.stopSpeaking(at: .immediate)
+                    jsDone()
+                    return
+                }
+                let text = d["text"] as? String ?? ""
+                let lang = d["lang"] as? String ?? "ar"
+                AudioRoute.speaker()
+                synth.delegate = self
+                let u = AVSpeechUtterance(string: text)
+                u.voice = pickVoice(lang)
+                u.rate = 0.46
+                u.volume = 1.0
+                current = u
+                if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+                synth.speak(u)
+                return
+            }
             AudioRoute.speaker()
+        }
+
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+            if utterance === current { current = nil; jsDone() }
+        }
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+            if utterance === current { current = nil; jsDone() }
         }
 
         private func top() -> UIViewController? {
