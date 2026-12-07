@@ -159,6 +159,7 @@ async function transcribe(audio){
 
 /* ---------- microphone capture with silence detection ---------- */
 let cap=null;
+function toSpeaker(){try{const h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.route;if(h){h.postMessage(1);setTimeout(()=>{try{h.postMessage(1)}catch(e){}},600)}}catch(e){}}
 function resample(buf,sr){
   if(sr===16000)return buf;
   const ratio=sr/16000,n=Math.floor(buf.length/ratio),out=new Float32Array(n);
@@ -176,7 +177,7 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10,minVoice=0
     let done=false;
     const finish=reason=>{
       if(done)return;done=true;cap=null;
-      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}
+      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}toSpeaker();
       if(reason==='paused'||reason==='act')return res({paused:reason==='paused',act:reason==='act'});
       const total=chunks.reduce((n,c)=>n+c.length,0),all=new Float32Array(total);let o=0;for(const c of chunks){all.set(c,o);o+=c.length}
       if(voicedAt<0)return res({voiced:false,reason});
@@ -595,7 +596,7 @@ async function captureLive(seg,{endSilence=7,waitSec=20,maxSec=1800}={}){
     let done=false;
     const finish=reason=>{
       if(done)return;done=true;cap=null;
-      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}
+      try{proc.disconnect();src.disconnect();stream.getTracks().forEach(x=>x.stop());ctx.close()}catch(e){}toSpeaker();
       const c=ck.flush();if(c&&c.length>8000)seg.add(c); // keep what was said, also when paused
       if(ck.voiced)seg.voiced=true;
       res({reason,paused:reason==='paused',act:reason==='act'});

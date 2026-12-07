@@ -19,6 +19,7 @@ struct WebView: UIViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.userContentController.add(context.coordinator, name: "route")
         let wv = A11yWebView(frame: .zero, configuration: cfg)
         wv.uiDelegate = context.coordinator
         wv.navigationDelegate = context.coordinator
@@ -34,9 +35,15 @@ struct WebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
         weak var webView: WKWebView?
         private var downloadDest: URL?
+
+        // JS asks for the loudspeaker route after the mic stops.
+        func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            AudioRoute.fix()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { AudioRoute.fix() }
+        }
 
         private func top() -> UIViewController? {
             var vc = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
