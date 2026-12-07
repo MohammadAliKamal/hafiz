@@ -712,9 +712,9 @@ function renderAbout(P){
   <section class="card" aria-labelledby="ab3"><h3 id="ab3">${t('about_contact_h')}</h3>
    <p><a href="https://github.com/MohammadAliKamal" target="_blank" rel="noopener">${t('about_github')}: github.com/MohammadAliKamal</a></p>
    <p><a href="https://t.me/Dr_Mohammad_Kamal" target="_blank" rel="noopener">${t('about_telegram')}: t.me/Dr_Mohammad_Kamal</a></p></section>
-  <div class="row"><button id="abBack2">${t('about_back')}</button></div>`;
+`;
   const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
-  $('#abBack').onclick=back;$('#abBack2').onclick=back;
+  $('#abBack').onclick=back;
 }
 function renderSettings(){
   const P=$('#panel-settings');
@@ -796,7 +796,7 @@ function applyLang(){
   const l=lang();document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';
   document.title=t('app');$('#appTitle').textContent=t('app');
   $('#tab-tasmii').textContent=t('tab_tasmii');$('#tab-quran').textContent=t('tab_quran');$('#tab-settings').textContent=t('tab_settings');
-  $('#tabs').setAttribute('aria-label',t('tabs'));$('#skipLink').textContent=t('skip');
+  $('#tabs').setAttribute('aria-label',t('tabs'));
 }
 function renderAll(){
   if(!S.run)renderTasmiiSetup();
@@ -811,6 +811,14 @@ function showTab(name,focus){
   if(name==='settings')renderSettings();
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
 }
+window.__goBack=function(){
+  try{
+    if(S.about){S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus();return true}
+    if(S.tab!=='tasmii'){showTab('tasmii',true);return true}
+  }catch(e){}
+  return false;
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&window.__goBack())e.preventDefault()});
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[role=tab]');if(b)showTab(b.dataset.tab,true)});
 $('#tabs').addEventListener('keydown',e=>{
   const tabs=[...document.querySelectorAll('#tabs [role=tab]')];let i=tabs.indexOf(document.activeElement);if(i<0)return;

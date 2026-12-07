@@ -2,6 +2,14 @@ import SwiftUI
 import WebKit
 import UIKit
 
+// VoiceOver two-finger scrub (Escape gesture) = go back inside the app.
+final class A11yWebView: WKWebView {
+    override func accessibilityPerformEscape() -> Bool {
+        evaluateJavaScript("window.__goBack ? window.__goBack() : false") { _, _ in }
+        return true
+    }
+}
+
 struct WebView: UIViewRepresentable {
     let port: UInt16
 
@@ -11,7 +19,7 @@ struct WebView: UIViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        let wv = WKWebView(frame: .zero, configuration: cfg)
+        let wv = A11yWebView(frame: .zero, configuration: cfg)
         wv.uiDelegate = context.coordinator
         wv.navigationDelegate = context.coordinator
         wv.isOpaque = false
@@ -66,6 +74,12 @@ struct WebView: UIViewRepresentable {
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
             a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
             top()?.present(a, animated: true) ?? completionHandler(nil)
+        }
+
+        // If iOS kills the web process (memory), reload instead of leaving a blank screen.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            LocalServer.shared.ensureRunning()
+            webView.reload()
         }
 
         // Links that leave the app (target=_blank, other sites) open in Safari.
