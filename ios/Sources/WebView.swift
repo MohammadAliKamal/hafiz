@@ -41,8 +41,7 @@ struct WebView: UIViewRepresentable {
 
         // JS asks for the loudspeaker route after the mic stops.
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-            AudioRoute.fix()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { AudioRoute.fix() }
+            AudioRoute.speaker()
         }
 
         private func top() -> UIViewController? {
