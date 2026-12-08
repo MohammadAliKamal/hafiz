@@ -8,7 +8,7 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',hlen:'h1',vrate:1,vvol:100};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',hlen:'h1',vrate:1,vvol:100,rvol:100};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
 if(!settings.len){const c=settings.count;settings.len=c===0?'surah':[5,10,15,20].includes(c)?'v'+c:c===3?'v5':c===7?'v5':'v5'}
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
@@ -48,14 +48,31 @@ function announce(text,assertive){
 /* ---------- audio ---------- */
 const A=new Audio();A.preload='auto';A.setAttribute('playsinline','');
 let pending=null,userPaused=false,onInterrupt=null,progAt=0;
-function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;if(pending){const p=pending;pending=null;p.res('aborted')}}
-function playSrc(src,rate=1){
-  toSpeaker(true);stopAudio();progAt=performance.now();
+function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;gainIdle();if(pending){const p=pending;pending=null;p.res('aborted')}}
+const rvolNow=()=>Math.min(1,Math.max(0.1,(+settings.rvol||100)/100));
+let gctx=null,gnode=null;
+// Reciter volume: iOS ignores audio.volume, so a gain node is used, and only when the volume is below 100%.
+function setGain(v){
+  try{A.volume=Math.min(1,Math.max(0,v))}catch(e){}
+  try{
+    if(!gnode){
+      if(v>=0.999)return;
+      const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+      A.crossOrigin='anonymous';
+      gctx=new C();const ms=gctx.createMediaElementSource(A);gnode=gctx.createGain();ms.connect(gnode);gnode.connect(gctx.destination);
+    }
+    if(gctx.state==='suspended')gctx.resume();
+    gnode.gain.value=v;
+  }catch(e){}
+}
+function gainIdle(){try{if(gctx&&gctx.state==='running')gctx.suspend()}catch(e){}}
+function playSrc(src,rate=1,vol=1){
+  toSpeaker(true);stopAudio();progAt=performance.now();setGain(vol);
   return new Promise(res=>{
     pending={res};
     A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
     A.preservesPitch=true;A.webkitPreservesPitch=true;
-    A.onended=()=>{if(pending){pending=null;res('ended')}};
+    A.onended=()=>{gainIdle();if(pending){pending=null;res('ended')}};
     A.onerror=()=>{if(pending){pending=null;res('error')}};
     const p=A.play();if(p&&p.catch)p.catch(()=>{if(pending){pending=null;res('error')}});
   });
@@ -116,7 +133,7 @@ async function coachSay(key,showEl){
   if(c==='off'){announce(txt);return}
   const rec=coachVoices.find(v=>v.id===(settings.strict==='strict'&&coachVoices.find(x=>x.id==='m')?'m':c)); // strong level: always the male coach voice
   if(rec&&lang()==='ar'&&!NOCLIP.has(key)){
-    A.volume=Math.min(1,Math.max(0.1,(+settings.vvol||100)/100));const r=await playSrc(`coach/${rec.id}_${key}.mp3`,+settings.vrate||1);
+    const r=await playSrc(`coach/${rec.id}_${key}.mp3`,+settings.vrate||1,Math.min(1,Math.max(0.1,(+settings.vvol||100)/100)));
     if(r!=='error')return;
   }
   await ttsSay(txt);
@@ -406,7 +423,7 @@ async function startSession(queue){
 async function playVerse(run,s,a,rate){
   await gate(run);if(run.ended||run.act)return 'act';
   const src=await srcFor(audioUrl(settings.reciter,s,a));
-  const r=await playSrc(src,rate);
+  const r=await playSrc(src,rate>=1?rate*(+settings.speed||1):rate,rvolNow());
   if(run.ended||run.act)return 'act';
   if(r==='aborted'&&S.paused){await gate(run);return playVerse(run,s,a,rate)} // aborted by pause path
   if(r==='error'&&!navigator.onLine){setStatus(t('q_offline'));announce(t('q_offline'),true);await sleep(2000)}
@@ -821,6 +838,7 @@ function renderQuran(){
 }
 let qrun=null,qdl=null;
 function qUi(){
+  dlUi();
   const p=$('#qPause'),pl=$('#qPlay');if(!p)return;
   const active=!!qrun&&!qrun.ended;p.hidden=!active;
   p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
@@ -838,6 +856,7 @@ function qMark(i){
   document.querySelectorAll('#qList button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
   const b=$(`#qList button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'center'})}
   const nw=$('#qNow');if(nw)nw.textContent=t('q_now',num(i+1));
+  const dn=$('#dlNow');if(dn)dn.textContent=sName(settings.qSurah)+': '+t('q_now',num(i+1));
   const m=$('#qMeter');if(m)m.style.width=(100*(i+1)/Q[settings.qSurah-1].a.length)+'%';
   if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(settings.qSurah)} - ${i+1}`,artist:'حافظ'});
 }
@@ -853,7 +872,7 @@ async function qPlay(start){
     let aborted=false;
     for(let r=0;r<settings.repeat&&!run.ended;r++){
       const src=await srcFor(audioUrl(settings.reciter,s,i+1));
-      const res=await playSrc(src,settings.speed);
+      const res=await playSrc(src,settings.speed,rvolNow());
       if(run.ended)return;
       if(res==='error'&&!navigator.onLine){announce(t('q_offline'),true);qStop();return}
       if(res==='aborted'){if(run.jump!==null){aborted=true;break}if(run.paused){/* aborted by pause path? */}}
@@ -892,12 +911,43 @@ async function qDownload(){
   await Promise.all([worker(),worker(),worker()]);
   qdl=null;
   if(fail){announce(t('q_offline'),true)}else announce(t('q_dl_done'));
-  updateDlState();
+  updateDlState();if(S.tab==='downloads')renderDownloads();
 }
 async function qRemove(){
   const s=settings.qSurah,c=await caches.open(AUDIO_CACHE);
   for(let a=1;a<=Q[s-1].a.length;a++)await c.delete(audioUrl(settings.reciter,s,a));
-  announce(t('q_dl_rm_done'));updateDlState();
+  announce(t('q_dl_rm_done'));updateDlState();if(S.tab==='downloads')renderDownloads();
+}
+
+/* ---------- Downloads tab ---------- */
+function dlUi(){
+  const p=$('#dlPause'),st=$('#dlStop');if(!p)return;
+  const active=!!qrun&&!qrun.ended;p.hidden=!active;st.hidden=!active;
+  p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
+}
+async function downloadedList(){
+  const c=await caches.open(AUDIO_CACHE),ks=await c.keys(),by={};
+  for(const r of ks){const m=/\/data\/([^/]+)\/(\d{3})(\d{3})\.mp3$/.exec(r.url);if(!m)continue;const k=m[1]+'|'+(+m[2]);by[k]=(by[k]||0)+1}
+  const out=[];
+  for(const k of Object.keys(by)){const [rec,s]=k.split('|'),sn=+s;if(!Q||!Q[sn-1])continue;out.push({rec,s:sn,n:by[k],tot:Q[sn-1].a.length})}
+  out.sort((a,b)=>a.s-b.s||a.rec.localeCompare(b.rec));
+  return out;
+}
+async function renderDownloads(){
+  const P=$('#panel-downloads');if(!P)return;
+  let list=[];try{list=await downloadedList()}catch(e){}
+  const rn=id=>{const r=RECITERS.find(x=>x[0]===id);return r?(lang()==='ar'?r[1]:r[2]):id};
+  P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>
+  <div class="card"><div id="dlNow" class="status" role="status"></div>
+   <div class="row"><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div></div>
+  ${list.length?`<p class="small">${t('dl_hint',num(list.length))}</p><ul class="dl-list">${list.map((x,i)=>`<li><button data-i="${i}">${esc(t('dl_item',sName(x.s),rn(x.rec),num(x.n),num(x.tot)))}</button></li>`).join('')}</ul>`:`<p>${t('dl_none')}</p>`}`;
+  $('#dlPause').onclick=qTogglePause;
+  $('#dlStop').onclick=()=>{qStop();const d=$('#dlNow');if(d)d.textContent=t('dl_stopped');announce(t('dl_stopped'))};
+  P.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{
+    const x=list[+b.dataset.i];settings.reciter=x.rec;settings.qSurah=x.s;saveSettings();
+    qPlay(0);announce(t('dl_playing',sName(x.s)));
+  });
+  dlUi();
 }
 
 /* ---------- lock-screen / headset controls ---------- */
@@ -970,8 +1020,13 @@ function renderSettings(){
   <div class="card">${disc('fx',t('s_effects'),`
    <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
    ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
+   <h4>${t('s_smart_h')}</h4>
    <label for="sVRate">${t('s_vrate')}</label><input type="range" id="sVRate" min="0.5" max="1.6" step="0.1" value="${settings.vrate}" aria-valuetext="${num(settings.vrate)}×">
    <label for="sVVol">${t('s_vvol')}</label><input type="range" id="sVVol" min="10" max="100" step="10" value="${settings.vvol}" aria-valuetext="${num(settings.vvol)}٪">
+   <h4>${t('s_rec_h')}</h4>
+   <label for="sRSpeed">${t('s_rspeed')}</label><input type="range" id="sRSpeed" min="0.5" max="1.5" step="0.25" value="${settings.speed}" aria-valuetext="${num(settings.speed)}×">
+   <label for="sRVol">${t('s_rvol')}</label><input type="range" id="sRVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪">
+   <div class="row"><button id="sRTest">${t('s_rtest')}</button></div>
    <div class="row"><button id="sTest">${t('s_coach_test')}</button></div>
    <label for="sCtl">${t('s_control')}</label><select id="sCtl"><option value="touch"${settings.control==='touch'?' selected':''}>${t('s_ctl_touch')}</option><option value="voice"${settings.control==='voice'?' selected':''}>${t('s_ctl_voice')}</option></select>
    <div class="small">${t('s_ctl_note')}</div>
@@ -997,6 +1052,10 @@ function renderSettings(){
   $('#sVRate').oninput=e=>{settings.vrate=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vrate)+'×');saveSettings()};
   $('#sVVol').oninput=e=>{settings.vvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vvol)+'%');saveSettings()};
   $('#sVRate').onchange=$('#sVVol').onchange=async()=>{ttsStop();await ttsSay(t('s_vsample'))};
+  $('#sRSpeed').oninput=e=>{settings.speed=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.speed)+'×');saveSettings()};
+  $('#sRVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings()};
+  const rSample=async()=>{audioCtx();stopAudio();const src=await srcFor(audioUrl(settings.reciter,1,2));await playSrc(src,+settings.speed||1,rvolNow())};
+  $('#sRSpeed').onchange=$('#sRVol').onchange=rSample;$('#sRTest').onclick=rSample;
   $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
   $('#sEngine').onclick=async()=>{
     const st=$('#sEngSt');const upd=()=>{st.textContent=modelState==='ready'?t('st_model_ready'):modelState==='error'?t('err_model'):t('st_model_pct',num(modelPct))};
@@ -1011,20 +1070,21 @@ function renderSettings(){
 function applyLang(){
   const l=lang();document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';
   document.title=t('app');$('#appTitle').textContent=t('app');
-  $('#tab-tasmii').textContent=t('tab_tasmii');$('#tab-quran').textContent=t('tab_quran');$('#tab-settings').textContent=t('tab_settings');
+  $('#tab-tasmii').textContent=t('tab_tasmii');$('#tab-quran').textContent=t('tab_quran');$('#tab-downloads').textContent=t('tab_dl');$('#tab-settings').textContent=t('tab_settings');
   $('#tabs').setAttribute('aria-label',t('tabs'));
 }
 function renderAll(){
   if(!S.run)renderTasmiiSetup();
-  renderQuran();renderSettings();
+  renderQuran();renderSettings();renderDownloads();
 }
 function showTab(name,focus){
   if(name!=='tasmii'&&S.tab==='tasmii'&&S.run&&!S.paused)togglePause();
   $('#live').textContent='';$('#alert').textContent='';
   S.tab=name;S.about=false;
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
-  for(const p of ['tasmii','quran','settings'])$('#panel-'+p).hidden=p!==name;
+  for(const p of ['tasmii','quran','downloads','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
+  if(name==='downloads')renderDownloads();
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
 }
 window.__goBack=function(){
