@@ -8,7 +8,7 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',hlen:'h1'};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',hlen:'h1',vrate:1,vvol:100};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
 if(!settings.len){const c=settings.count;settings.len=c===0?'surah':[5,10,15,20].includes(c)?'v'+c:c===3?'v5':c===7?'v5':'v5'}
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
@@ -104,7 +104,7 @@ function ttsSay(text){
   if(window.HafizTTS&&HafizTTS.ready())return new Promise(res=>{let d=false;const f=()=>{if(!d){d=true;res()}};window.__ttsEnd=f;setTimeout(f,40000);try{HafizTTS.speak(text,lang())}catch(e){f()}});
   return new Promise(res=>{
     try{if(!window.speechSynthesis)return res();speechSynthesis.cancel();try{speechSynthesis.resume()}catch(e){}
-      const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=0.95;
+      const u=new SpeechSynthesisUtterance(text);u.lang=lang()==='ar'?'ar-SA':'en-US';const v=arVoice();if(v)u.voice=v;u.rate=Math.min(2,Math.max(0.4,0.95*(+settings.vrate||1)));u.volume=Math.min(1,Math.max(0.1,(+settings.vvol||100)/100));
       let done=false;const fin=()=>{if(!done){done=true;res()}};u.onend=fin;u.onerror=fin;setTimeout(fin,9000);speechSynthesis.speak(u)}catch(e){res()}
   });
 }
@@ -116,7 +116,7 @@ async function coachSay(key,showEl){
   if(c==='off'){announce(txt);return}
   const rec=coachVoices.find(v=>v.id===(settings.strict==='strict'&&coachVoices.find(x=>x.id==='m')?'m':c)); // strong level: always the male coach voice
   if(rec&&lang()==='ar'&&!NOCLIP.has(key)){
-    const r=await playSrc(`coach/${rec.id}_${key}.mp3`,1);
+    A.volume=Math.min(1,Math.max(0.1,(+settings.vvol||100)/100));const r=await playSrc(`coach/${rec.id}_${key}.mp3`,+settings.vrate||1);
     if(r!=='error')return;
   }
   await ttsSay(txt);
@@ -161,7 +161,7 @@ async function transcribe(audio){
 let cap=null;
 window.HafizTTS={
   ready(){return !!(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.tts)},
-  speak(text,l){webkit.messageHandlers.tts.postMessage({cmd:'speak',text:text,lang:l})},
+  speak(text,l){webkit.messageHandlers.tts.postMessage({cmd:'speak',text:text,lang:l,rate:+settings.vrate||1,vol:(+settings.vvol||100)/100})},
   stop(){webkit.messageHandlers.tts.postMessage({cmd:'stop'})}
 };
 function ttsStop(){try{if(window.HafizTTS.ready())window.HafizTTS.stop()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
@@ -337,7 +337,7 @@ function renderSessionShell(){
 }
 function act(a){
   const r=S.run;if(!r)return;
-  if(a==='end'){r.ended=true;r.act='end';S.paused=false;S.waiters.splice(0).forEach(f=>f())}else r.act=a;
+  if(a==='end'){if(r.ended)r.mute=true;r.ended=true;r.act='end';S.paused=false;S.waiters.splice(0).forEach(f=>f())}else r.act=a;
   if(S.paused){S.paused=false;S.waiters.splice(0).forEach(f=>f());const b=$('#bPause');if(b)b.textContent=t('b_pause')}
   stopAudio();if(cap)cap.stop('act');
   ttsStop();
@@ -635,6 +635,7 @@ function newSeg(ref){
 }
 async function say(text){
   setStatus(text,true);
+  if(S.run&&S.run.mute)return;
   if(settings.coach==='off'){announce(text);return}
   await ttsSay(text);
 }
@@ -667,11 +668,17 @@ async function recordSegment(run,seg){
     break;
   }
   $('#bStopRec').hidden=true;
-  if(out==='end')return out;
+  if(out==='end'){if(seg.voiced){setStatus(t('st_judging'));await Promise.all(seg.jobs)}return out}
   if(!seg.voiced)return 'nospeech';
   setStatus(t('st_judging'));
   await Promise.all(seg.jobs);
   return 'done';
+}
+function hzStats(j,ref,li){
+  const ws=j.words||[],lim=li==null?ws.length-1:li;let ok=0,wr=0,ms=0;
+  for(let i=0;i<=lim&&i<ws.length;i++){const w=ws[i];if(!w)continue;if(w.ok)ok++;else if(w.kind==='missing')ms++;else wr++}
+  const tot=ref.words.length,read=Math.min(tot,lim+1);
+  return {tot,read,rest:Math.max(0,tot-read),ok,wr,ms,pct:read?Math.round(100*ok/read):0};
 }
 async function startHizb(s0,a0,k){
   audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
@@ -702,37 +709,39 @@ async function startHizb(s0,a0,k){
     if(idx===1)await say(t('hz_start'));
     if(run.ended)break;
     const r=await recordSegment(run,seg);
-    if(run.ended||r==='end')break;
-    if(r==='nospeech'){
+    const cancelled=run.ended||r==='end';
+    if(cancelled&&!(seg.voiced&&seg.texts.join('').trim()))break;
+    if(r==='nospeech'&&!cancelled){
       if(run.segs.length||retries>=1)break; // finished earlier, or nothing said twice
       retries++;idx--;await say(t('st_nohear'));continue;
     }
-    if(seg.fail&&!seg.texts.join('').trim()){announce(t('err_generic'),true);idx--;continue}
+    if(seg.fail&&!seg.texts.join('').trim()&&!cancelled){announce(t('err_generic'),true);idx--;continue}
     await sleep(0); // let the screen breathe before the long comparison
     const j=judge(ref.text,seg.texts.join(' '),settings.strict);
-    const partial=j.score<0.5; // stopped long before the end of the part
+    const partial=cancelled||j.score<0.5||(!seg.cov&&j.score<0.9); // cancelled, or stopped before the end of the part
     const ok=!partial&&segPass(j,settings.strict),bv=badVerses(j,ref.verseOf);
     for(const w of (j.words||[]))if(w&&!w.ok)stats.twords[w.ref]=(stats.twords[w.ref]||0)+1;
-    run.segs.push({idx,k,first,last,ok,partial,bad:j.bad,verses:bv});
+    let li=-1;if(partial){let bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-1;if(cs>bs){bs=cs;li=i}});if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})}}
+    const st=hzStats(j,ref,partial?li:null);
+    run.segs.push({idx,k,first,last,ok,partial,bad:j.bad,verses:bv,st});
     run.results.push(...queue.map(x=>({s:x[0],a:x[1],ok})));
     const nx=partial?null:nextPos(last[0],last[1]);
     const np=partial?first:nx;
     if(np){settings.surah=np[0];settings.from=np[1];saveSettings()}
     if(partial){
-      earcon.bad();await say(t('hz_partial'));
-      let li=-1,bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-1;if(cs>bs){bs=cs;li=i}}); // stop point = end of the best-scoring prefix
-      if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})} // finish that verse
+      earcon.bad();await say(t(cancelled?'hz_cancel':'hz_partial'));
       const jw={words:(j.words||[]).map((w,i)=>i<=li?w:null)},pp=hzErrParts(jw,ref);
-      const nb=jw.words.filter(w=>w&&!w.ok).length;
       if(li>=0&&ref.verseOf[li])await say(t('hz_stopped',posName(ref.verseOf[li])));
+      await say(t('hz_stats_part',num(st.read),num(st.tot),num(st.rest),num(st.ok),num(st.wr),num(st.ms),num(st.pct)));
       if(!pp.length)await say(t('hz_part_ok'));
-      else{await say(t('hz_seg_bad0',num(nb)));for(const p of pp){await say(p)}}
+      else for(const p of pp){await say(p)}
       break}
     const parts=hzErrParts(j,ref);
-    if(ok){earcon.ok();$('#sessAttempt').textContent=t('hz_seg_ok');await say(t('hz_seg_ok'))}
+    const stT=t('hz_stats',num(st.tot),num(st.ok),num(st.wr),num(st.ms),num(st.pct));
+    if(ok){earcon.ok();$('#sessAttempt').textContent=t('hz_seg_ok')+' '+stT;await say(t('hz_seg_ok'));await say(stT)}
     else{
       earcon.bad();$('#sessAttempt').textContent=t('hz_seg_bad',num(j.bad),parts.join('. '));
-      await say(t('hz_seg_bad0',num(j.bad)));
+      await say(stT);
       for(const p of parts){if(run.ended)break;await say(p)} // one short sentence at a time so none is cut off
     }
     if(run.ended)break;
@@ -751,7 +760,7 @@ function hzSummary(run){
   const lastSeg=run.segs[n-1],more=lastSeg.partial||!!nextPos(lastSeg.last[0],lastSeg.last[1]);
   P.innerHTML=`<h2 id="hzHead" tabindex="-1">${t('hz_sum_title')}</h2>
   <div class="card"><p>${t('hz_sum',num(n),num(good))}</p>
-  <ul>${run.segs.map(x=>`<li>${t('len_h'+x.k)} ${num(x.idx)}: ${esc(posName(x.first))} - ${esc(posName(x.last))}. ${x.partial?t('hz_sum_partial'):x.ok?t('hz_sum_ok'):t('hz_sum_err',num(x.bad))+(x.verses.length?' ('+esc(x.verses.slice(0,6).map(posName).join('، '))+')':'')}</li>`).join('')}</ul>
+  <ul>${run.segs.map(x=>`<li>${t('len_h'+x.k)} ${num(x.idx)}: ${esc(posName(x.first))} - ${esc(posName(x.last))}. ${x.partial?t('hz_sum_partial'):x.ok?t('hz_sum_ok'):t('hz_sum_err',num(x.bad))+(x.verses.length?' ('+esc(x.verses.slice(0,6).map(posName).join('، '))+')':'')}. ${esc(x.partial?t('hz_stats_part',num(x.st.read),num(x.st.tot),num(x.st.rest),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)):t('hz_stats',num(x.st.tot),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)))}</li>`).join('')}</ul>
   <div class="row">${more?`<button class="primary" id="hzCont">${t('hz_cont')}</button>`:''}<button id="hzClose">${t('close')}</button></div></div>`;
   const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
   $('#hzClose').onclick=home;
@@ -947,6 +956,8 @@ function renderSettings(){
   <div class="card">${disc('fx',t('s_effects'),`
    <label for="sCoach">${t('s_coach')}</label><select id="sCoach">${voices}<option value="device"${settings.coach==='device'?' selected':''}>${t('s_coach_device')}</option><option value="off"${settings.coach==='off'?' selected':''}>${t('s_coach_off')}</option></select>
    ${dv.length>1?`<label for="sDev">${t('s_coach_device')}</label><select id="sDev">${dv.map(v=>`<option value="${esc(v.name)}"${settings.deviceVoice===v.name?' selected':''}>${esc(v.name)}</option>`).join('')}</select>`:''}
+   <label for="sVRate">${t('s_vrate')}</label><input type="range" id="sVRate" min="0.5" max="1.6" step="0.1" value="${settings.vrate}" aria-valuetext="${num(settings.vrate)}×">
+   <label for="sVVol">${t('s_vvol')}</label><input type="range" id="sVVol" min="10" max="100" step="10" value="${settings.vvol}" aria-valuetext="${num(settings.vvol)}٪">
    <div class="row"><button id="sTest">${t('s_coach_test')}</button></div>
    <label for="sCtl">${t('s_control')}</label><select id="sCtl"><option value="touch"${settings.control==='touch'?' selected':''}>${t('s_ctl_touch')}</option><option value="voice"${settings.control==='voice'?' selected':''}>${t('s_ctl_voice')}</option></select>
    <div class="small">${t('s_ctl_note')}</div>
@@ -969,6 +980,9 @@ function renderSettings(){
   on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>{settings.strict=v;$('#sStrictNote').textContent=t('s_lv_'+v);announce(t('s_lv_'+v))});on('#sTestOpt',v=>settings.testOffer=v==='1');
   on('#sSlow',v=>settings.slow=+v);on('#sSil',v=>settings.silence=+v);on('#sSnd',v=>settings.sounds=v==='1');on('#sBtn',v=>{settings.btn=v;if(v!=='none')btnSound(v,true)});
   $('#sVol').oninput=e=>{settings.vol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vol)+'%');saveSettings()};$('#sVol').onchange=()=>btnSound(settings.btn==='none'?'drop':settings.btn,true);on('#sRec',v=>settings.reciter=v);
+  $('#sVRate').oninput=e=>{settings.vrate=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vrate)+'×');saveSettings()};
+  $('#sVVol').oninput=e=>{settings.vvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.vvol)+'%');saveSettings()};
+  $('#sVRate').onchange=$('#sVVol').onchange=async()=>{ttsStop();await ttsSay(t('s_vsample'))};
   $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
   $('#sEngine').onclick=async()=>{
     const st=$('#sEngSt');const upd=()=>{st.textContent=modelState==='ready'?t('st_model_ready'):modelState==='error'?t('err_model'):t('st_model_pct',num(modelPct))};

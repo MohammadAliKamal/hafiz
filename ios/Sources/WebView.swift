@@ -79,8 +79,10 @@ struct WebView: UIViewRepresentable {
                 synth.delegate = self
                 let u = AVSpeechUtterance(string: text)
                 u.voice = pickVoice(lang)
-                u.rate = 0.46
-                u.volume = 1.0
+                let r = (d["rate"] as? Double) ?? 1.0
+                let v = (d["vol"] as? Double) ?? 1.0
+                u.rate = Float(max(0.25, min(0.62, 0.46 * r)))
+                u.volume = Float(max(0.1, min(1.0, v)))
                 current = u
                 if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
                 synth.speak(u)
