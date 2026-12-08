@@ -730,10 +730,10 @@ async function startHizb(s0,a0,k){
     const partial=cancelled||j.score<0.5||(!seg.cov&&j.score<0.9); // cancelled, or stopped before the end of the part
     const ok=!partial&&segPass(j,settings.strict),bv=badVerses(j,ref.verseOf);
     for(const w of (j.words||[]))if(w&&!w.ok)stats.twords[w.ref]=(stats.twords[w.ref]||0)+1;
-    let li=-1;if(partial){let bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-1;if(cs>bs){bs=cs;li=i}});if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})}}
+    let li=-1;if(partial){let bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-0.3;if(cs>bs){bs=cs;li=i}});if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})}}
     const st=hzStats(j,ref,partial?li:null);
     run.segs.push({idx,k,first,last,ok,partial,bad:j.bad,verses:bv,st});
-    run.diag=Object.assign({},seg.diag,{chars:seg.texts.join(' ').length,fail:seg.fail});
+    run.diag=Object.assign({},seg.diag,{chars:seg.texts.join(' ').length,fail:seg.fail,lens:seg.texts.map(x=>x.length).join('+'),heard:(j.heardWords||[]).slice(0,30).join(' '),refhead:(j.refWords||[]).slice(0,8).join(' '),nh:(j.heardWords||[]).length});
     run.results.push(...queue.map(x=>({s:x[0],a:x[1],ok})));
     const nx=partial?null:nextPos(last[0],last[1]);
     const np=partial?first:nx;
@@ -741,6 +741,7 @@ async function startHizb(s0,a0,k){
     if(partial){
       earcon.bad();
       if(!seg.texts.join('').trim()){await say(t('hz_nohear2'));break}
+      if(!st.ok){await say(t('hz_nomatch',(j.heardWords||[]).slice(0,8).join(' '),(j.refWords||[]).slice(0,6).join(' ')));break}
       await say(t(cancelled?'hz_cancel':'hz_partial'));
       const jw={words:(j.words||[]).map((w,i)=>i<=li?w:null)},pp=hzErrParts(jw,ref);
       if(li>=0&&ref.verseOf[li])await say(t('hz_stopped',posName(ref.verseOf[li])));
@@ -773,6 +774,7 @@ function hzSummary(run){
   P.innerHTML=`<h2 id="hzHead" tabindex="-1">${t('hz_sum_title')}</h2>
   <div class="card"><p>${t('hz_sum',num(n),num(good))}</p>
   <ul>${run.segs.map(x=>`<li>${t('len_h'+x.k)} ${num(x.idx)}: ${esc(posName(x.first))} - ${esc(posName(x.last))}. ${x.partial?t('hz_sum_partial'):x.ok?t('hz_sum_ok'):t('hz_sum_err',num(x.bad))+(x.verses.length?' ('+esc(x.verses.slice(0,6).map(posName).join('، '))+')':'')}. ${esc(x.partial?t('hz_stats_part',num(x.st.read),num(x.st.tot),num(x.st.rest),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)):t('hz_stats',num(x.st.tot),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)))}</li>`).join('')}</ul>
+  ${run.diag&&run.diag.heard!=null?`<p class="small">${t('hz_diag2',num(run.diag.nh||0),esc(run.diag.heard||''),esc(run.diag.refhead||''),esc(run.diag.lens||''))}</p>`:''}
   ${run.diag?`<p class="small">${t('hz_diag',num(Math.round(run.diag.sec||0)),num(Math.round((run.diag.peak||0)*100)),num(run.diag.chunks||0),num(run.diag.chars||0),num(run.diag.sr||0))}</p>`:''}
   <div class="row">${more?`<button class="primary" id="hzCont">${t('hz_cont')}</button>`:''}<button id="hzClose">${t('close')}</button></div></div>`;
   const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
