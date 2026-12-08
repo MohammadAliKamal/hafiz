@@ -88,6 +88,13 @@ struct WebView: UIViewRepresentable {
                 synth.speak(u)
                 return
             }
+            if m.name == "route", let b = m.body as? String, b == "rec" {
+                // Before the microphone opens: end any speech and put the session in a clean record+play state.
+                current = nil
+                if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+                AudioRoute.prepareRecord()
+                return
+            }
             AudioRoute.speaker()
         }
 

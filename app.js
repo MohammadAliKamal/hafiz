@@ -165,6 +165,7 @@ window.HafizTTS={
   stop(){webkit.messageHandlers.tts.postMessage({cmd:'stop'})}
 };
 function ttsStop(){try{if(window.HafizTTS.ready())window.HafizTTS.stop()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
+function prepRec(){try{const h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.route;if(h)h.postMessage('rec')}catch(e){}}
 function toSpeaker(once){try{const h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.route;if(h){h.postMessage(1);if(!once)setTimeout(()=>{try{h.postMessage(1)}catch(e){}},600)}}catch(e){}}
 function resample(buf,sr){
   if(sr===16000)return buf;
@@ -592,12 +593,14 @@ async function endTest(run){
 
 /* ---------- continuous recitation by hizb parts ---------- */
 async function captureLive(seg,{endSilence=7,waitSec=20,maxSec=1800}={}){
+  prepRec();await sleep(250);
   let stream;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){return {err:'mic'}}
   const C=window.AudioContext||window.webkitAudioContext;const ctx=new C();if(ctx.state==='suspended')try{await ctx.resume()}catch(e){}
   const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),mute=ctx.createGain();mute.gain.value=0;
   src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
   const sr=ctx.sampleRate,ck=makeChunker({endSilence,waitSec,maxSec,done:()=>seg.done()});
+  const dg=seg.diag||(seg.diag={sr,sec:0,peak:0,blocks:0,chunks:0});dg.sr=sr;
   return new Promise(res=>{
     let done=false;
     const finish=reason=>{
@@ -611,6 +614,7 @@ async function captureLive(seg,{endSilence=7,waitSec=20,maxSec=1800}={}){
       if(done)return;
       const d=e.inputBuffer.getChannelData(0);
       let q=0;for(let i=0;i<d.length;i++)q+=d[i]*d[i];const rms=Math.sqrt(q/d.length);
+      dg.blocks++;dg.sec+=d.length/sr;if(rms>dg.peak)dg.peak=rms;
       const f=sr===16000?Float32Array.from(d):resample(d,sr);
       const r=ck.push(f,rms);
       if(r.voiced)seg.voiced=true;
@@ -624,12 +628,16 @@ async function captureLive(seg,{endSilence=7,waitSec=20,maxSec=1800}={}){
   });
 }
 function newSeg(ref){
-  const seg={ref,texts:[],jobs:[],pending:0,fail:0,cov:false,voiced:false,
-    add(chunk){
-      const i=seg.texts.length;seg.texts.push('');seg.pending++;
-      seg.jobs.push(transcribe(chunk).then(r=>{seg.texts[i]=(r&&r.text)||''}).catch(()=>{seg.fail++}).finally(()=>{seg.pending--;seg.cov=reachedEnd(ref.words,seg.texts.join(' '))}));
+  // Chunks are kept while recording and transcribed afterwards, so the heavy model never competes with the microphone.
+  const seg={ref,texts:[],jobs:[],queue:[],pending:0,fail:0,cov:false,voiced:false,diag:null,
+    add(chunk){seg.queue.push(chunk);if(seg.diag)seg.diag.chunks++},
+    start(){
+      while(seg.queue.length){
+        const chunk=seg.queue.shift(),i=seg.texts.length;seg.texts.push('');seg.pending++;
+        seg.jobs.push(transcribe(chunk).then(r=>{seg.texts[i]=(r&&r.text)||''}).catch(()=>{seg.fail++}).finally(()=>{seg.pending--}));
+      }
     },
-    done(){return seg.pending===0&&seg.cov}
+    done(){return false}
   };
   return seg;
 }
@@ -668,10 +676,10 @@ async function recordSegment(run,seg){
     break;
   }
   $('#bStopRec').hidden=true;
-  if(out==='end'){if(seg.voiced){setStatus(t('st_judging'));await Promise.all(seg.jobs)}return out}
+  if(out==='end'){if(seg.voiced){setStatus(t('st_judging'));seg.start();await Promise.all(seg.jobs)}return out}
   if(!seg.voiced)return 'nospeech';
   setStatus(t('st_judging'));
-  await Promise.all(seg.jobs);
+  seg.start();await Promise.all(seg.jobs);
   return 'done';
 }
 function hzStats(j,ref,li){
@@ -681,6 +689,7 @@ function hzStats(j,ref,li){
   return {tot,read,rest:Math.max(0,tot-read),ok,wr,ms,pct:read?Math.round(100*ok/read):0};
 }
 async function startHizb(s0,a0,k){
+  if(S.run&&S.run.hz&&!S.run.ended)return;
   audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
   S.paused=false;
   const run={id:Date.now(),ended:false,act:null,queue:[],results:[],hz:true,segs:[]};S.run=run;
@@ -724,12 +733,15 @@ async function startHizb(s0,a0,k){
     let li=-1;if(partial){let bs=0,cs=0;(j.words||[]).forEach((w,i)=>{cs+=(w&&w.ok)?1:-1;if(cs>bs){bs=cs;li=i}});if(li>=0){const vk=ref.verseOf[li]&&ref.verseOf[li].join(':');(j.words||[]).forEach((w,i)=>{if(i>li&&ref.verseOf[i]&&ref.verseOf[i].join(':')===vk)li=i})}}
     const st=hzStats(j,ref,partial?li:null);
     run.segs.push({idx,k,first,last,ok,partial,bad:j.bad,verses:bv,st});
+    run.diag=Object.assign({},seg.diag,{chars:seg.texts.join(' ').length,fail:seg.fail});
     run.results.push(...queue.map(x=>({s:x[0],a:x[1],ok})));
     const nx=partial?null:nextPos(last[0],last[1]);
     const np=partial?first:nx;
     if(np){settings.surah=np[0];settings.from=np[1];saveSettings()}
     if(partial){
-      earcon.bad();await say(t(cancelled?'hz_cancel':'hz_partial'));
+      earcon.bad();
+      if(!seg.texts.join('').trim()){await say(t('hz_nohear2'));break}
+      await say(t(cancelled?'hz_cancel':'hz_partial'));
       const jw={words:(j.words||[]).map((w,i)=>i<=li?w:null)},pp=hzErrParts(jw,ref);
       if(li>=0&&ref.verseOf[li])await say(t('hz_stopped',posName(ref.verseOf[li])));
       await say(t('hz_stats_part',num(st.read),num(st.tot),num(st.rest),num(st.ok),num(st.wr),num(st.ms),num(st.pct)));
@@ -761,6 +773,7 @@ function hzSummary(run){
   P.innerHTML=`<h2 id="hzHead" tabindex="-1">${t('hz_sum_title')}</h2>
   <div class="card"><p>${t('hz_sum',num(n),num(good))}</p>
   <ul>${run.segs.map(x=>`<li>${t('len_h'+x.k)} ${num(x.idx)}: ${esc(posName(x.first))} - ${esc(posName(x.last))}. ${x.partial?t('hz_sum_partial'):x.ok?t('hz_sum_ok'):t('hz_sum_err',num(x.bad))+(x.verses.length?' ('+esc(x.verses.slice(0,6).map(posName).join('، '))+')':'')}. ${esc(x.partial?t('hz_stats_part',num(x.st.read),num(x.st.tot),num(x.st.rest),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)):t('hz_stats',num(x.st.tot),num(x.st.ok),num(x.st.wr),num(x.st.ms),num(x.st.pct)))}</li>`).join('')}</ul>
+  ${run.diag?`<p class="small">${t('hz_diag',num(Math.round(run.diag.sec||0)),num(Math.round((run.diag.peak||0)*100)),num(run.diag.chunks||0),num(run.diag.chars||0),num(run.diag.sr||0))}</p>`:''}
   <div class="row">${more?`<button class="primary" id="hzCont">${t('hz_cont')}</button>`:''}<button id="hzClose">${t('close')}</button></div></div>`;
   const home=()=>{renderTasmiiSetup();const h=$('#h-tasmii');h&&(h.tabIndex=-1,h.focus())};
   $('#hzClose').onclick=home;
