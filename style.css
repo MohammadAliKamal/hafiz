@@ -88,3 +88,5 @@ input[type=range]{accent-color:var(--pri);min-height:48px}
 .dl-bar{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));background:var(--bg);padding:6px 0 4px;z-index:5;border-top:2px solid var(--bd)}
 .dl-ctl{margin:6px 0 4px}.dl-ctl button{min-height:80px}.dl-ctl #dlPlay{min-height:92px}
 .dl-big{font-size:88px}.dl-grid{max-height:150px}.dl-vol{margin:4px 0 6px}.dl-vol label{display:block;font-size:18px}
+
+.top.nb h1{display:none}.top.nb{padding-bottom:0}

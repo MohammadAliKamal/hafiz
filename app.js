@@ -958,18 +958,18 @@ async function renderDownloads(){
     const s=S.dlPlay,n=Q[s-1].a.length,show=settings.dlShow!==false;
     P.innerHTML=`<div class="row"><button id="dlBack">${t('dl_back_s')}</button></div>
     <h2 id="h-downloads" tabindex="-1" class="dl-title">${esc(rn(S.dlRec))}، ${esc(sName(s))}</h2>
-    <div class="row"><button id="dlShow" aria-pressed="${show}">${show?t('dl_hide'):t('dl_show')}</button></div>
+    <div class="row"><button id="dlShow">${show?t('dl_hide'):t('dl_show')}</button></div>
     <div class="card dl-stage">
      <div id="dlBig" class="dl-big" aria-hidden="true"></div>
-     <div id="dlInfo" class="dl-info"></div>
-     <div id="dlText" class="dl-text" lang="ar" dir="rtl" ${show?'':'hidden'}></div>
-     <div id="dlGrid" class="dl-grid" role="group" aria-label="${t('verses_nums')}" dir="rtl">${Array.from({length:n},(_,i)=>`<button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}">${num(i+1)}</button>`).join('')}</div>
+     <div id="dlInfo" class="dl-info" role="status" aria-live="polite" aria-atomic="true"></div>
+     <div id="dlText" class="dl-text" lang="ar" dir="rtl" aria-live="polite" aria-atomic="true" ${show?'':'hidden'}></div>
+     <div id="dlGrid" class="dl-grid" role="group" aria-label="${t('verses_nums')}" dir="rtl">${Array.from({length:n},(_,i)=>`<button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}"><span aria-hidden="true">${num(i+1)}</span></button>`).join('')}</div>
      <div id="dlPage" class="dl-page"></div>
     </div>
     <div class="dl-bar"><div class="dl-ctl" dir="ltr"><button id="dlRew">${t('dl_rewind')}</button><button id="dlPlay" class="primary">${t('dl_play')}</button><button id="dlFwd">${t('dl_forward')}</button></div>
     <div class="dl-vol"><label for="dlVol">${t('s_rvol')}</label><input type="range" id="dlVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div></div>`;
     $('#dlBack').onclick=()=>{qStop();S.dlPlay=null;renderDownloads().then(()=>focus('#dlRecH'))};
-    $('#dlShow').onclick=()=>{settings.dlShow=settings.dlShow===false;saveSettings();const sh=settings.dlShow!==false;$('#dlText').hidden=!sh;const b=$('#dlShow');b.textContent=sh?t('dl_hide'):t('dl_show');b.setAttribute('aria-pressed',sh)};
+    $('#dlShow').onclick=()=>{settings.dlShow=settings.dlShow===false;saveSettings();const sh=settings.dlShow!==false;$('#dlText').hidden=!sh;const b=$('#dlShow');b.textContent=sh?t('dl_hide'):t('dl_show')};
     $('#dlRew').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(-1);else qPlay(Math.max(0,qCur-1))};
     $('#dlFwd').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(1);else qPlay(Math.min(n-1,qCur+1))};
     $('#dlPlay').onclick=()=>{if(qrun&&!qrun.ended)qTogglePause();else qPlay(qCur)};
@@ -1128,6 +1128,7 @@ function showTab(name,focus){
   if(name!=='tasmii'&&S.tab==='tasmii'&&S.run&&!S.paused)togglePause();
   $('#live').textContent='';$('#alert').textContent='';
   S.tab=name;S.about=false;
+  const tp=document.querySelector('header.top');if(tp)tp.classList.toggle('nb',name!=='tasmii');
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
   for(const p of ['tasmii','quran','downloads','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
@@ -1144,7 +1145,7 @@ window.__goBack=function(){
     }
     if(S.tab==='downloads'&&S.dlPlay){qStop();S.dlPlay=null;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()});return true}
     if(S.tab==='downloads'&&S.dlRec){S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()});return true}
-    if(S.tab!=='tasmii'){showTab('tasmii',true);return true}
+    if(S.tab!=='tasmii')return true; // each tab is standalone: back never switches tabs
   }catch(e){}
   return false;
 };
