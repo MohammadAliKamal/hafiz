@@ -973,6 +973,7 @@ async function renderDownloads(){
     $('#dlRew').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(-1);else qPlay(Math.max(0,qCur-1))};
     $('#dlFwd').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(1);else qPlay(Math.min(n-1,qCur+1))};
     $('#dlPlay').onclick=()=>{if(qrun&&!qrun.ended)qTogglePause();else qPlay(qCur)};
+    syncTabsA11y();
     $('#dlGrid').onclick=e=>{const b=e.target.closest('button[data-v]');if(b)qPlay(+b.dataset.v-1)};
     $('#dlVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings();setGain(rvolNow())};
     dlMark(Math.min(qCur,n-1));dlUi();
@@ -987,6 +988,7 @@ async function renderDownloads(){
     <ol class="dl-list" lang="ar" dir="rtl">${items.map(x=>`<li><button data-s="${x.s}">${esc(t('dl_sitem',num(x.s),sName(x.s)))}</button></li>`).join('')}</ol>`;
   }
   P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+body;
+  syncTabsA11y();
   const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>focus('#h-downloads'))};
   P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>focus('#dlRecH'))});
   P.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{
@@ -1017,6 +1019,7 @@ function renderAbout(P){
   <section class="card" aria-labelledby="ab2"><h3 id="ab2">${t('about_dev_h')}</h3><p>${t('about_dev_label')}: <strong>${esc(t('about_dev_name'))}</strong></p></section>
   <section class="card" aria-labelledby="ab3"><h3 id="ab3">${t('about_contact_h')}</h3>
    <p><a href="https://github.com/MohammadAliKamal" target="_blank" rel="noopener">${t('about_github')}: github.com/MohammadAliKamal</a></p>
+   <p><a href="mailto:dr.mohammad.ali.kamal@gmail.com">${t('about_email')}: dr.mohammad.ali.kamal@gmail.com</a></p>
    <p><a href="https://t.me/Dr_Mohammad_Kamal" target="_blank" rel="noopener">${t('about_telegram')}: t.me/Dr_Mohammad_Kamal</a></p></section>
   <section class="card" aria-labelledby="ab4"><h3 id="ab4">${t('about_priv_h')}</h3><p>${t('about_priv')}</p>
    <p><a href="https://mohammadalikamal.github.io/hafiz/privacy.html" target="_blank" rel="noopener">${t('about_priv_link')}</a></p></section>
@@ -1032,7 +1035,7 @@ function renderSettings(){
   const att=verses.reduce((n,[k,v])=>n+v.att,0),fails=verses.reduce((n,[k,v])=>n+v.fails,0);
   const topWords=Object.entries(stats.words).sort((a,b)=>b[1]-a[1]).slice(0,8);
   const weak=verses.filter(([k,v])=>v.fails>0).sort((a,b)=>b[1].fails-a[1].fails).slice(0,8);
-  if(S.about){renderAbout(P);return}
+  if(S.about){renderAbout(P);syncTabsA11y();return}
   const disc=(k,title,inner,tag='h3')=>`<${tag} class="dh"><button type="button" class="disc" id="d-${k}" data-k="${k}" aria-expanded="${S.open[k]?'true':'false'}" aria-controls="p-${k}">${title}</button></${tag}><div id="p-${k}" role="group" aria-labelledby="d-${k}"${S.open[k]?'':' hidden'}>${inner}</div>`;
   const tvs=Object.entries(stats.tverses),tfails=tvs.reduce((n,[k,v])=>n+v.fails,0);
   const tw=Object.entries(stats.twords).sort((a,b)=>b[1]-a[1]).slice(0,8);
@@ -1091,6 +1094,7 @@ function renderSettings(){
   <p class="small">${t('s_version')} ${num(VERSION)}</p>`;
   P.querySelectorAll('.disc').forEach(b=>b.onclick=()=>{const o=b.getAttribute('aria-expanded')!=='true';S.open[b.dataset.k]=o;b.setAttribute('aria-expanded',o?'true':'false');document.getElementById(b.getAttribute('aria-controls')).hidden=!o});
   $('#sAbout').onclick=()=>{S.about=true;renderSettings();const h=$('#h-about');h&&h.focus()};
+  syncTabsA11y();
   const on=(id,f)=>{const n=$(id);if(n)n.onchange=e=>{f(e.target.value);saveSettings()}};
   on('#sLang',v=>{settings.lang=v;applyLang();renderAll()});
   on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>{settings.strict=v;$('#sStrictNote').textContent=t('s_lv_'+v);announce(t('s_lv_'+v))});on('#sTestOpt',v=>settings.testOffer=v==='1');
@@ -1134,6 +1138,13 @@ function showTab(name,focus){
   if(name==='settings')renderSettings();
   if(name==='downloads')renderDownloads();
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
+  syncTabsA11y();
+}
+function syncTabsA11y(){
+  const n=$('#tabs');if(!n)return;
+  const inner=S.about||(S.tab==='downloads'&&(S.dlRec||S.dlPlay));
+  if(inner){n.setAttribute('aria-hidden','true');n.setAttribute('inert','')}
+  else{n.removeAttribute('aria-hidden');n.removeAttribute('inert')}
 }
 window.__goBack=function(){
   try{
