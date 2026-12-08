@@ -653,13 +653,12 @@ function hzErrParts(j,ref){
   const by=new Map();
   (j.words||[]).forEach((w,i)=>{if(w&&!w.ok&&ref.verseOf[i]){const k=ref.verseOf[i].join(':');if(!by.has(k))by.set(k,{v:ref.verseOf[i],wr:[],ms:[]});(w.kind==='missing'?by.get(k).ms:by.get(k).wr).push(w.ref)}});
   const list=[...by.values()],out=[];
-  for(const e of list.slice(0,5)){
+  for(const e of list){
     const parts=[];
-    if(e.wr.length)parts.push(t('say_wrong')+': '+e.wr.slice(0,4).join('، '));
-    if(e.ms.length)parts.push(t('say_missing')+': '+e.ms.slice(0,4).join('، '));
+    if(e.wr.length)parts.push(t('say_wrong')+': '+e.wr.join('، '));
+    if(e.ms.length)parts.push(t('say_missing')+': '+e.ms.join('، '));
     out.push(posName(e.v)+'. '+parts.join('. '));
   }
-  if(list.length>5)out.push(t('hz_more'));
   return out;
 }
 async function recordSegment(run,seg){
