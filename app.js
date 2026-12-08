@@ -27,7 +27,8 @@ const num=n=>lang()==='ar'?DIGITS(n):String(n);
 /* ---------- data ---------- */
 let Q=null;
 let RUB=null;
-async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json()}if(!RUB){try{RUB=await (await fetch('data/rub.json')).json()}catch(e){RUB=[]}}return Q}
+let PAGES=null;
+async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json()}if(!RUB){try{RUB=await (await fetch('data/rub.json')).json()}catch(e){RUB=[]}}if(!PAGES){try{PAGES=await (await fetch('data/pages.json')).json()}catch(e){PAGES=[]}}return Q}
 const sName=s=>lang()==='ar'?Q[s-1].ar:Q[s-1].en;
 const audioUrl=(rec,s,a)=>`https://everyayah.com/data/${rec}/${pad3(s)}${pad3(a)}.mp3`;
 const AUDIO_CACHE='hafiz-audio';
@@ -852,11 +853,12 @@ function qTogglePause(){
   else{qrun.paused=false;if(pending&&A.paused)A.play().catch(()=>{})}
   qUi();announce(qrun.paused?t('q_pause'):t('q_resume'));
 }
+let qCur=0;
 function qMark(i){
+  qCur=i;dlMark(i);
   document.querySelectorAll('#qList button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
   const b=$(`#qList button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'center'})}
   const nw=$('#qNow');if(nw)nw.textContent=t('q_now',num(i+1));
-  const dn=$('#dlNow');if(dn)dn.textContent=sName(settings.qSurah)+': '+t('q_now',num(i+1));
   const m=$('#qMeter');if(m)m.style.width=(100*(i+1)/Q[settings.qSurah-1].a.length)+'%';
   if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(settings.qSurah)} - ${i+1}`,artist:'حافظ'});
 }
@@ -921,9 +923,21 @@ async function qRemove(){
 
 /* ---------- Downloads tab ---------- */
 function dlUi(){
-  const p=$('#dlPause'),st=$('#dlStop');if(!p)return;
-  const active=!!qrun&&!qrun.ended;p.hidden=!active;st.hidden=!active;$('#dlPrev').hidden=!active;$('#dlNext').hidden=!active;
-  p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
+  const p=$('#dlPlay');if(!p)return;
+  const active=!!qrun&&!qrun.ended;
+  p.textContent=active&&!qrun.paused?t('q_pause'):t('dl_play');
+  p.setAttribute('aria-label',p.textContent);
+}
+function dlMark(i){
+  const big=$('#dlBig');if(!big)return;
+  const s=settings.qSurah,n=Q[s-1].a.length;
+  big.textContent=num(i+1);
+  const info=$('#dlInfo');if(info)info.textContent=t('dl_verse',num(i+1),num(n));
+  const vt=$('#dlText');if(vt)vt.textContent=Q[s-1].a[i];
+  const pg=$('#dlPage');if(pg){const p=PAGES&&PAGES[s-1]&&PAGES[s-1][i];pg.textContent=p?t('dl_page',num(p),num(604)):''}
+  document.querySelectorAll('#dlGrid button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
+  const b=$(`#dlGrid button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'nearest'})}
+  if('mediaSession' in navigator)try{navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(s)} - ${i+1}`,artist:'حافظ'})}catch(e){}
 }
 async function downloadedList(){
   const c=await caches.open(AUDIO_CACHE),ks=await c.keys(),by={};
@@ -938,32 +952,47 @@ async function renderDownloads(){
   let list=[];try{list=await downloadedList()}catch(e){}
   const rn=id=>{const r=RECITERS.find(x=>x[0]===id);return r?(lang()==='ar'?r[1]:r[2]):id};
   const recs=[...new Set(list.map(x=>x.rec))];
-  if(S.dlRec&&!recs.includes(S.dlRec))S.dlRec=null;
-  const now=$('#dlNow')?$('#dlNow').textContent:'';
-  const ctl=`<div class="card"><div id="dlNow" class="status" role="status">${esc(now)}</div>
-   <div class="row"><button id="dlPrev" hidden>${t('q_prev')}</button><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlNext" hidden>${t('q_next')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div>
-   <label for="dlVol">${t('s_rvol')}</label><input type="range" id="dlVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div>`;
+  if(S.dlRec&&!recs.includes(S.dlRec)){S.dlRec=null;S.dlPlay=null}
+  const focus=id=>{const h=$(id);h&&h.focus()};
+  if(S.dlPlay&&S.dlRec){
+    const s=S.dlPlay,n=Q[s-1].a.length,show=settings.dlShow!==false;
+    P.innerHTML=`<div class="row"><button id="dlBack">${t('dl_back_s')}</button></div>
+    <h2 id="h-downloads" tabindex="-1" class="dl-title">${esc(rn(S.dlRec))}، ${esc(sName(s))}</h2>
+    <div class="row"><button id="dlShow" aria-pressed="${show}">${show?t('dl_hide'):t('dl_show')}</button></div>
+    <div class="card dl-stage">
+     <div id="dlBig" class="dl-big" aria-hidden="true"></div>
+     <div id="dlInfo" class="dl-info"></div>
+     <div id="dlText" class="dl-text" lang="ar" dir="rtl" ${show?'':'hidden'}></div>
+     <div id="dlGrid" class="dl-grid" role="group" aria-label="${t('verses_nums')}" dir="rtl">${Array.from({length:n},(_,i)=>`<button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}">${num(i+1)}</button>`).join('')}</div>
+     <div id="dlPage" class="dl-page"></div>
+    </div>
+    <div class="dl-bar"><div class="dl-ctl" dir="ltr"><button id="dlRew">${t('dl_rewind')}</button><button id="dlPlay" class="primary">${t('dl_play')}</button><button id="dlFwd">${t('dl_forward')}</button></div>
+    <div class="dl-vol"><label for="dlVol">${t('s_rvol')}</label><input type="range" id="dlVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div></div>`;
+    $('#dlBack').onclick=()=>{qStop();S.dlPlay=null;renderDownloads().then(()=>focus('#dlRecH'))};
+    $('#dlShow').onclick=()=>{settings.dlShow=settings.dlShow===false;saveSettings();const sh=settings.dlShow!==false;$('#dlText').hidden=!sh;const b=$('#dlShow');b.textContent=sh?t('dl_hide'):t('dl_show');b.setAttribute('aria-pressed',sh)};
+    $('#dlRew').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(-1);else qPlay(Math.max(0,qCur-1))};
+    $('#dlFwd').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(1);else qPlay(Math.min(n-1,qCur+1))};
+    $('#dlPlay').onclick=()=>{if(qrun&&!qrun.ended)qTogglePause();else qPlay(qCur)};
+    $('#dlGrid').onclick=e=>{const b=e.target.closest('button[data-v]');if(b)qPlay(+b.dataset.v-1)};
+    $('#dlVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings();setGain(rvolNow())};
+    dlMark(Math.min(qCur,n-1));dlUi();
+    return;
+  }
   let body;
   if(!list.length)body=`<p>${t('dl_none')}</p>`;
-  else if(!S.dlRec)body=`<p class="small">${t('dl_rec_hint',num(recs.length))}</p><ul class="dl-list">${recs.map(r=>{const k=list.filter(x=>x.rec===r).length;return `<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(k)))}</button></li>`}).join('')}</ul>`;
+  else if(!S.dlRec)body=`<ul class="dl-list">${recs.map(r=>{const k=list.filter(x=>x.rec===r).length;return `<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(k)))}</button></li>`}).join('')}</ul>`;
   else{
     const items=list.filter(x=>x.rec===S.dlRec);
-    body=`<div class="row"><button id="dlBack">${t('dl_back')}</button></div><h3 id="dlRecH" tabindex="-1">${esc(rn(S.dlRec))}</h3><p class="small">${t('dl_hint',num(items.length))}</p>
-    <ol class="dl-list" lang="ar" dir="rtl" style="list-style:none;padding:0">${items.map((x,i)=>`<li><button data-i="${i}">${esc(t('dl_item',num(x.s),sName(x.s),num(x.n),num(x.tot)))}</button></li>`).join('')}</ol>`;
-    P._items=items;
+    body=`<div class="row"><button id="dlBack">${t('dl_back')}</button></div><h3 id="dlRecH" tabindex="-1">${esc(rn(S.dlRec))}</h3>
+    <ol class="dl-list" lang="ar" dir="rtl">${items.map(x=>`<li><button data-s="${x.s}">${esc(t('dl_sitem',num(x.s),sName(x.s)))}</button></li>`).join('')}</ol>`;
   }
-  P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+ctl+body;
-  $('#dlPause').onclick=qTogglePause;
-  $('#dlPrev').onclick=()=>qJumpTo(-1);$('#dlNext').onclick=()=>qJumpTo(1);
-  $('#dlVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings();setGain(rvolNow())};
-  $('#dlStop').onclick=()=>{qStop();const d=$('#dlNow');if(d)d.textContent=t('dl_stopped');announce(t('dl_stopped'))};
-  const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()})};
-  P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()})});
-  P.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{
-    const x=P._items[+b.dataset.i];settings.reciter=x.rec;settings.qSurah=x.s;saveSettings();
-    qPlay(0);announce(t('dl_playing',sName(x.s)));
+  P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+body;
+  const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>focus('#h-downloads'))};
+  P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>focus('#dlRecH'))});
+  P.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{
+    const x=+b.dataset.s;qStop();settings.reciter=S.dlRec;settings.qSurah=x;saveSettings();S.dlPlay=x;qCur=0;
+    renderDownloads().then(()=>{focus('#h-downloads');qPlay(0)});
   });
-  dlUi();
 }
 
 /* ---------- lock-screen / headset controls ---------- */
@@ -1113,6 +1142,7 @@ window.__goBack=function(){
       const c=$('#hzClose')||$('#sumClose')||$('#tsClose');if(c){c.click();return true}
       return false;
     }
+    if(S.tab==='downloads'&&S.dlPlay){qStop();S.dlPlay=null;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()});return true}
     if(S.tab==='downloads'&&S.dlRec){S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()});return true}
     if(S.tab!=='tasmii'){showTab('tasmii',true);return true}
   }catch(e){}

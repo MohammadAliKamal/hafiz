@@ -70,3 +70,21 @@ h4{margin:10px 0 4px}
 ul.dl-list,ol.dl-list{list-style:none;padding:0;margin:8px 0}
 .dl-list li{margin:8px 0}.dl-list button{width:100%;min-height:56px;text-align:start}
 input[type=range]{accent-color:var(--pri);min-height:48px}
+
+.dl-stage{text-align:center}
+.dl-big{font-size:104px;line-height:1.1;font-weight:800;color:var(--pri);margin:4px 0}
+.dl-info{font-size:24px;font-weight:700;margin-bottom:8px}
+.dl-text{font-size:28px;line-height:2;margin:8px 0;padding:10px;border-radius:12px;background:var(--bg)}
+.dl-grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:12px 0;max-height:240px;overflow:auto}
+.dl-grid button{min-width:56px;min-height:56px;font-size:24px;font-weight:700;padding:0 8px}
+.dl-grid button[aria-current]{background:var(--pri);color:var(--bg);font-size:32px;min-width:72px;min-height:72px;outline:4px solid var(--focus)}
+.dl-page{font-size:22px;font-weight:700;margin-top:8px;color:var(--fg)}
+.dl-ctl{display:flex;justify-content:center;align-items:center;gap:14px;margin:18px 0 8px}
+.dl-ctl button{min-height:88px;font-size:24px;font-weight:800;border-radius:20px;flex:1;max-width:130px}
+.dl-ctl #dlPlay{flex:1.4;max-width:170px;min-height:104px;font-size:26px}
+.dl-vol{margin:8px 0 16px}.dl-vol input{min-height:56px}
+.dl-title{font-size:26px}
+
+.dl-bar{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));background:var(--bg);padding:6px 0 4px;z-index:5;border-top:2px solid var(--bd)}
+.dl-ctl{margin:6px 0 4px}.dl-ctl button{min-height:80px}.dl-ctl #dlPlay{min-height:92px}
+.dl-big{font-size:88px}.dl-grid{max-height:150px}.dl-vol{margin:4px 0 6px}.dl-vol label{display:block;font-size:18px}
