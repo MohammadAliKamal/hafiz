@@ -171,7 +171,7 @@ function ensureModel(){
 }
 async function transcribe(audio){
   await ensureModel();
-  return new Promise((res,rej)=>{const id=++reqId;reqs.set(id,{res,rej});W.postMessage({type:'transcribe',id,audio},[audio.buffer])});
+  return new Promise((res,rej)=>{const id=++reqId;const to=setTimeout(()=>{if(reqs.delete(id))rej(new Error('timeout'))},150000);reqs.set(id,{res:v=>{clearTimeout(to);res(v)},rej:e=>{clearTimeout(to);rej(e)}});W.postMessage({type:'transcribe',id,audio},[audio.buffer])});
 }
 
 /* ---------- microphone capture with silence detection ---------- */
@@ -922,7 +922,7 @@ async function qRemove(){
 /* ---------- Downloads tab ---------- */
 function dlUi(){
   const p=$('#dlPause'),st=$('#dlStop');if(!p)return;
-  const active=!!qrun&&!qrun.ended;p.hidden=!active;st.hidden=!active;
+  const active=!!qrun&&!qrun.ended;p.hidden=!active;st.hidden=!active;$('#dlPrev').hidden=!active;$('#dlNext').hidden=!active;
   p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
 }
 async function downloadedList(){
@@ -941,7 +941,8 @@ async function renderDownloads(){
   if(S.dlRec&&!recs.includes(S.dlRec))S.dlRec=null;
   const now=$('#dlNow')?$('#dlNow').textContent:'';
   const ctl=`<div class="card"><div id="dlNow" class="status" role="status">${esc(now)}</div>
-   <div class="row"><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div></div>`;
+   <div class="row"><button id="dlPrev" hidden>${t('q_prev')}</button><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlNext" hidden>${t('q_next')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div>
+   <label for="dlVol">${t('s_rvol')}</label><input type="range" id="dlVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div>`;
   let body;
   if(!list.length)body=`<p>${t('dl_none')}</p>`;
   else if(!S.dlRec)body=`<p class="small">${t('dl_rec_hint',num(recs.length))}</p><ul class="dl-list">${recs.map(r=>{const k=list.filter(x=>x.rec===r).length;return `<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(k)))}</button></li>`}).join('')}</ul>`;
@@ -953,6 +954,8 @@ async function renderDownloads(){
   }
   P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+ctl+body;
   $('#dlPause').onclick=qTogglePause;
+  $('#dlPrev').onclick=()=>qJumpTo(-1);$('#dlNext').onclick=()=>qJumpTo(1);
+  $('#dlVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings();setGain(rvolNow())};
   $('#dlStop').onclick=()=>{qStop();const d=$('#dlNow');if(d)d.textContent=t('dl_stopped');announce(t('dl_stopped'))};
   const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()})};
   P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()})});
@@ -986,6 +989,8 @@ function renderAbout(P){
   <section class="card" aria-labelledby="ab3"><h3 id="ab3">${t('about_contact_h')}</h3>
    <p><a href="https://github.com/MohammadAliKamal" target="_blank" rel="noopener">${t('about_github')}: github.com/MohammadAliKamal</a></p>
    <p><a href="https://t.me/Dr_Mohammad_Kamal" target="_blank" rel="noopener">${t('about_telegram')}: t.me/Dr_Mohammad_Kamal</a></p></section>
+  <section class="card" aria-labelledby="ab4"><h3 id="ab4">${t('about_priv_h')}</h3><p>${t('about_priv')}</p>
+   <p><a href="https://mohammadalikamal.github.io/hafiz/privacy.html" target="_blank" rel="noopener">${t('about_priv_link')}</a></p></section>
 `;
   const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
   $('#abBack').onclick=back;

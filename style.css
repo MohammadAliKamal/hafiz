@@ -65,3 +65,8 @@ th,td{border-bottom:1px solid var(--bd);padding:6px;text-align:start}
 .dh{margin:0}
 button.disc{width:100%;text-align:start;display:block}
 h4{margin:10px 0 4px}
+
+.status:empty{display:none}
+ul.dl-list,ol.dl-list{list-style:none;padding:0;margin:8px 0}
+.dl-list li{margin:8px 0}.dl-list button{width:100%;min-height:56px;text-align:start}
+input[type=range]{accent-color:var(--pri);min-height:48px}

@@ -33,7 +33,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: ar
-        NSMicrophoneUsageDescription: يُستخدم الميكروفون لسماع تلاوتك وتصحيحها
+        NSMicrophoneUsageDescription: "يُستخدم الميكروفون لسماع تلاوتك وتصحيحها. The microphone is used to hear and check your recitation."
         CFBundleLocalizations:
           - ar
           - en

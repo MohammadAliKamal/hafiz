@@ -39,7 +39,7 @@ ar:{
  about_btn:'عن التطبيق',about_back:'رجوع إلى الإعدادات',about_title:'عن التطبيق',
  about_app_h:'عن حافظ',
  about_app:['حافظ تطبيق مجاني يساعدك على حفظ القرآن الكريم بالتسميع. يسمعك القارئ الآية، ثم تعيدها أنت بصوتك، ويحكم التطبيق على قراءتك.','يعمل بدون حساب وبدون مفاتيح. الحكم على قراءتك يتم داخل جهازك، وصوتك لا يُرسل لأي جهة. بعد تحميل المحرك مرة واحدة يعمل التسميع بدون إنترنت.','صُمم ليكون سهلاً مع قارئ الشاشة، وفي نفس الوقت واضحاً للمبصرين بألوان وأزرار كبيرة.'],
- about_dev_h:'المطوّر',about_dev_name:'محمد علي كمال',about_dev_label:'تطوير',
+ about_priv_h:'الخصوصية',about_priv:'تسجيلك الصوتي يُعالج على جهازك فقط ولا يُرسل لأي جهة، ولا يوجد حساب ولا إعلانات ولا تتبع. الإنترنت يُستخدم فقط لتنزيل صوت القارئ ونموذج فهم الكلام مرة واحدة.',about_priv_link:'سياسة الخصوصية',about_dev_h:'المطوّر',about_dev_name:'محمد علي كمال',about_dev_label:'تطوير',
  about_contact_h:'للتواصل',about_github:'حساب جيت هاب',about_telegram:'حساب تيليجرام',
  err_model:'تعذر تحميل محرك التسميع. تأكد من الإنترنت وعيد المحاولة',err_generic:'صار خطأ، عيد المحاولة',
 },
@@ -83,7 +83,7 @@ en:{
  about_btn:'About the app',about_back:'Back to settings',about_title:'About the app',
  about_app_h:'About Hafiz',
  about_app:['Hafiz is a free app that helps you memorize the Quran by recitation. The reciter plays a verse, you repeat it in your own voice, and the app judges your reading.','It needs no account and no keys. Your reading is judged on your device and your voice is never sent anywhere. After the engine is downloaded once, recitation practice works offline.','It is built to work well with a screen reader, and to stay clear for sighted users with colors and large buttons.'],
- about_dev_h:'Developer',about_dev_name:'Mohammad Ali Kamal',about_dev_label:'Developed by',
+ about_priv_h:'Privacy',about_priv:'Your voice recording is processed on your device only and is never sent anywhere. There is no account, no ads and no tracking. The internet is used only to download the reciter audio and the speech model once.',about_priv_link:'Privacy policy',about_dev_h:'Developer',about_dev_name:'Mohammad Ali Kamal',about_dev_label:'Developed by',
  about_contact_h:'Contact',about_github:'GitHub profile',about_telegram:'Telegram profile',
  err_model:'Could not load the recitation engine. Check the internet and try again',err_generic:'Something went wrong, try again',
 }};
