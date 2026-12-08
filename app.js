@@ -937,14 +937,27 @@ async function renderDownloads(){
   const P=$('#panel-downloads');if(!P)return;
   let list=[];try{list=await downloadedList()}catch(e){}
   const rn=id=>{const r=RECITERS.find(x=>x[0]===id);return r?(lang()==='ar'?r[1]:r[2]):id};
-  P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>
-  <div class="card"><div id="dlNow" class="status" role="status"></div>
-   <div class="row"><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div></div>
-  ${list.length?`<p class="small">${t('dl_hint',num(list.length))}</p><ul class="dl-list">${list.map((x,i)=>`<li><button data-i="${i}">${esc(t('dl_item',sName(x.s),rn(x.rec),num(x.n),num(x.tot)))}</button></li>`).join('')}</ul>`:`<p>${t('dl_none')}</p>`}`;
+  const recs=[...new Set(list.map(x=>x.rec))];
+  if(S.dlRec&&!recs.includes(S.dlRec))S.dlRec=null;
+  const now=$('#dlNow')?$('#dlNow').textContent:'';
+  const ctl=`<div class="card"><div id="dlNow" class="status" role="status">${esc(now)}</div>
+   <div class="row"><button id="dlPause" hidden>${t('q_pause')}</button><button id="dlStop" hidden>${t('dl_stop')}</button></div></div>`;
+  let body;
+  if(!list.length)body=`<p>${t('dl_none')}</p>`;
+  else if(!S.dlRec)body=`<p class="small">${t('dl_rec_hint',num(recs.length))}</p><ul class="dl-list">${recs.map(r=>{const k=list.filter(x=>x.rec===r).length;return `<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(k)))}</button></li>`}).join('')}</ul>`;
+  else{
+    const items=list.filter(x=>x.rec===S.dlRec);
+    body=`<div class="row"><button id="dlBack">${t('dl_back')}</button></div><h3 id="dlRecH" tabindex="-1">${esc(rn(S.dlRec))}</h3><p class="small">${t('dl_hint',num(items.length))}</p>
+    <ol class="dl-list" lang="ar" dir="rtl" style="list-style:none;padding:0">${items.map((x,i)=>`<li><button data-i="${i}">${esc(t('dl_item',num(x.s),sName(x.s),num(x.n),num(x.tot)))}</button></li>`).join('')}</ol>`;
+    P._items=items;
+  }
+  P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+ctl+body;
   $('#dlPause').onclick=qTogglePause;
   $('#dlStop').onclick=()=>{qStop();const d=$('#dlNow');if(d)d.textContent=t('dl_stopped');announce(t('dl_stopped'))};
+  const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()})};
+  P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()})});
   P.querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{
-    const x=list[+b.dataset.i];settings.reciter=x.rec;settings.qSurah=x.s;saveSettings();
+    const x=P._items[+b.dataset.i];settings.reciter=x.rec;settings.qSurah=x.s;saveSettings();
     qPlay(0);announce(t('dl_playing',sName(x.s)));
   });
   dlUi();
@@ -1095,6 +1108,7 @@ window.__goBack=function(){
       const c=$('#hzClose')||$('#sumClose')||$('#tsClose');if(c){c.click();return true}
       return false;
     }
+    if(S.tab==='downloads'&&S.dlRec){S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()});return true}
     if(S.tab!=='tasmii'){showTab('tasmii',true);return true}
   }catch(e){}
   return false;
