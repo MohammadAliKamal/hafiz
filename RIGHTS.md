@@ -36,7 +36,8 @@ audio is bundled in the app itself.
   (https://everyayah.com/data/timings_files/000_disclaimer.txt) requires
   linking back to the site. Hafiz does not use the timing files, but the
   app links back to everyayah.com from its About screen regardless, as
-  attribution under CC BY-NC.
+  attribution under CC BY-NC, alongside a link to the license deed itself
+  (https://creativecommons.org/licenses/by-nc/2.5/ca/).
 
 ### Ownership note
 

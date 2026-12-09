@@ -1024,7 +1024,8 @@ function renderAbout(P){
   <section class="card" aria-labelledby="ab4"><h3 id="ab4">${t('about_priv_h')}</h3><p>${t('about_priv')}</p>
    <p><a href="https://mohammadalikamal.github.io/hafiz/privacy.html" target="_blank" rel="noopener">${t('about_priv_link')}</a></p></section>
   <section class="card" aria-labelledby="ab5"><h3 id="ab5">${t('about_src_h')}</h3><p>${t('about_src')}</p>
-   <p><a href="https://everyayah.com" target="_blank" rel="noopener">${t('about_src_link')}</a></p></section>
+   <p><a href="https://everyayah.com" target="_blank" rel="noopener">${t('about_src_link')}</a></p>
+   <p><a href="https://creativecommons.org/licenses/by-nc/2.5/ca/" target="_blank" rel="noopener">${t('about_src_license')}</a></p></section>
 `;
   const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
   $('#abBack').onclick=back;
