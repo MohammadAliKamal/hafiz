@@ -118,3 +118,111 @@ export function makeChunker({sr=16000,endSilence=7,waitSec=20,maxSec=1800,done=n
     get voiced(){return voicedAt>=0}
   };
 }
+
+// Range construction in the order used by the Quran data, including across surahs.
+const cmp=([s,a],[t,b])=>s-t||a-b;
+export function nextVerse(q,s,a){return a<q[s-1]?.a.length?[s,a+1]:s<q.length?[s+1,1]:null}
+function until(q,from,end){const out=[];for(let v=from;v&&(!end||cmp(v,end)<0);v=nextVerse(q,...v))out.push(v);return out}
+export function pageIndex(q,map){
+  if(!Array.isArray(map)||map.length!==q.length)return [];
+  const pages=Array.from({length:604},()=>[]);let prev=1;
+  for(let s=0;s<q.length;s++){
+    if(!Array.isArray(map[s])||map[s].length!==q[s].a.length)return [];
+    for(let a=0;a<map[s].length;a++){const p=map[s][a];if(!Number.isInteger(p)||p<prev||p>604)return [];pages[p-1].push([s+1,a+1]);prev=p}
+  }
+  return pages.every(p=>p.length)?pages:[];
+}
+export function selectedRange(q,rub,pages,{mode,surah,from,len,hlen,page,plen}){
+  if(mode==='p'){
+    if(!Number.isInteger(page)||!Number.isInteger(plen)||page<1||plen<1||plen>5||page+plen-1>pages.length)return [];
+    return pages.slice(page-1,page+plen-1).flat();
+  }
+  const n=q[surah-1]?.a.length;if(!n)return [];
+  const a=Math.min(Math.max(1,from),n);
+  if(mode==='h'){
+    const k=+String(hlen).slice(1);if(![1,2,3,4].includes(k)||rub?.length!==241)return [];
+    const i=rub.findIndex(boundary=>cmp([surah,a],boundary)<0);
+    if(i<0)return [];
+    return until(q,[surah,a],rub[Math.min(i+k-1,rub.length-1)]);
+  }
+  const count=len==='surah'?n:+String(len).slice(1);if(!Number.isInteger(count)||count<1)return [];
+  return Array.from({length:Math.min(n-a+1,count)},(_,i)=>[surah,a+i]);
+}
+
+
+// Keep one microphone stream; save short chunks privately so a long surah does not grow the JS heap.
+export async function examSpool(){
+  let db;
+  await new Promise((resolve,reject)=>{
+    const r=indexedDB.open('hafiz-exam-temp',1);
+    r.onupgradeneeded=()=>r.result.createObjectStore('chunks');
+    r.onerror=()=>reject(r.error);r.onsuccess=()=>{db=r.result;resolve()};
+  });
+  function action(mode,fn){return new Promise((resolve,reject)=>{
+    const tx=db.transaction('chunks',mode);const r=fn(tx.objectStore('chunks'));
+    tx.oncomplete=()=>resolve(r.result);tx.onabort=()=>reject(tx.error||new Error('exam storage'));tx.onerror=()=>reject(tx.error||new Error('exam storage'));
+  })}
+  try{await action('readwrite',o=>o.clear())}catch(error){db.close();throw error}
+  let next=0,queued=0,bad=false,chain=Promise.resolve();
+  return {
+    add(chunk){
+      // If writes are not draining, stop safely rather than retaining an unbounded queue.
+      if(bad||queued>=8){bad=true;return false}
+      const index=next++;queued++;
+      chain=chain.then(()=>bad?undefined:action('readwrite',o=>o.put(chunk,index))).catch(()=>{bad=true}).finally(()=>{queued--});
+      return true;
+    },
+    async ready(){await chain;return !bad},
+    get count(){return next},
+    async take(i){const chunk=await action('readonly',o=>o.get(i));await action('readwrite',o=>o.delete(i));return chunk},
+    async close(){try{await chain;await action('readwrite',o=>o.clear())}finally{db.close()}}
+  };
+}
+
+// Align a transcript against the selected range without allocating a full word-by-word matrix.
+// Unmatched trailing reference words are reported separately, not scored as recited words.
+export function examReport(reference,heardText,level='normal'){
+  const r=reference.words,h=norm(heardText).split(' ').filter(Boolean),m=r.length,n=h.length;
+  if(!m||!n)return null;
+  const band=Math.max(32,Math.min(240,Math.ceil(Math.max(m,n)*0.04))),inf=1e9,thr=STRICT[level]||STRICT.normal;
+  const low=new Int32Array(m+1),traces=new Array(m+1);
+  const cache=new Map();
+  function similarity(x,y){if(x===y)return 1;const key=x+' '+y;let v=cache.get(key);if(v!==undefined)return v;v=sim(x,y);if(cache.size<30000)cache.set(key,v);return v}
+  let prev=new Float32Array(n+1),cur=new Float32Array(n+1);
+  const center=i=>n>=m?Math.round(i*n/m):i;
+  let prevLo=0,prevHi=Math.min(n,band),best=inf,bestI=0;
+  traces[0]=new Uint8Array(prevHi+1);
+  for(let j=1;j<=prevHi;j++){prev[j]=j;traces[0][j]=3}
+  for(let i=1;i<=m;i++){
+    const c=center(i),lo=Math.max(0,c-band),hi=Math.min(n,c+band);
+    if(lo>hi)break;
+    const row=new Uint8Array(hi-lo+1);traces[i]=row;low[i]=lo;
+    for(let j=lo;j<=hi;j++){
+      if(j===0){cur[j]=i;row[j-lo]=2;continue}
+      const sub=j-1>=prevLo&&j-1<=prevHi?prev[j-1]+1-similarity(r[i-1],h[j-1]):inf;
+      const del=j>=prevLo&&j<=prevHi?prev[j]+1:inf;
+      const ins=j>lo?cur[j-1]+1:inf;
+      if(sub<=del&&sub<=ins){cur[j]=sub;row[j-lo]=1}else if(del<=ins){cur[j]=del;row[j-lo]=2}else{cur[j]=ins;row[j-lo]=3}
+    }
+    if(n>=lo&&n<=hi&&cur[n]<best){best=cur[n];bestI=i}
+    [prev,cur]=[cur,prev];prevLo=lo;prevHi=hi;
+  }
+  if(!bestI||best>=inf)return null;
+  const words=new Array(m);let i=bestI,j=n,extra=0,lastMatched=-1;
+  while(i||j){
+    const op=traces[i]?.[j-low[i]];
+    if(op===1){const ok=similarity(r[i-1],h[j-1])>=thr;if(ok&&lastMatched<0)lastMatched=i-1;words[i-1]={ref:r[i-1],heard:h[j-1],kind:ok?'ok':'wrong'};i--;j--}
+    else if(op===2){words[i-1]={ref:r[i-1],kind:'missing'};i--}
+    else if(op===3){extra++;j--}
+    else return null;
+  }
+  const result=[],byVerse=new Map();
+  for(let k=0;k<m;k++){
+    const [s,a]=reference.verseOf[k],key=s+':'+a;
+    if(!byVerse.has(key)){const row={s,a,wrong:[],missing:[],unread:0,ok:true};byVerse.set(key,row);result.push(row)}
+    const row=byVerse.get(key),w=words[k];
+    if(!w){row.unread++;row.ok=false}
+    else if(w.kind!=='ok'){row[w.kind].push(w.ref);row.ok=false}
+  }
+  return {result,extra,complete:bestI===m&&lastMatched>=0,unread:m-bestI};
+}
