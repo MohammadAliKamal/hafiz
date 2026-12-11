@@ -141,33 +141,65 @@ async function coachSay(key,showEl){
 }
 
 /* ---------- model client ---------- */
-let W=null,modelState='idle',modelPct=0,modelWaiters=[],reqs=new Map(),reqId=0,lastPctSaid=-1;
+let W=null,modelState='idle',modelPct=0,modelWaiters=[],reqs=new Map(),reqId=0,lastPctSaid=-1,lastProgAt=0,stallTimer=null,retryAt=0;
 const modelListeners=new Set();
+function updateModelControls(){
+  const retry=$('#bRetryModel');if(retry)retry.hidden=modelState!=='loading';
+  const engine=$('#sEngine');if(engine)engine.textContent=modelState==='loading'?t('b_model_retry'):t('s_engine_dl');
+  modelListeners.forEach(f=>f());
+}
+function resetModelWorker(){
+  clearInterval(stallTimer);if(W)W.terminate();W=null;
+  modelState='idle';modelPct=0;lastPctSaid=-1;
+  reqs.forEach(r=>r.rej(new Error('worker restarted')));reqs.clear();
+}
+function failModel(error){
+  resetModelWorker();modelState='error';
+  modelWaiters.splice(0).forEach(w=>w.rej(error));updateModelControls();
+}
+function retryModel(){
+  if(modelState!=='loading'||Date.now()-retryAt<2500)return;
+  retryAt=Date.now();resetModelWorker();announce(t('st_model_retrying'),true);ensureModel().catch(()=>{});
+}
 function startWorker(){
-  if(W)return;
-  try{W=new Worker('worker.js',{type:'module'})}catch(e){modelState='error';return}
-  W.onmessage=ev=>{
+  const worker=new Worker('worker.js',{type:'module'});W=worker;
+  worker.onmessage=ev=>{
+    if(W!==worker)return;
     const m=ev.data;
     if(m.type==='progress'){
+      lastProgAt=Date.now();
       if(m.total){modelPct=Math.max(modelPct,Math.min(99,Math.floor(100*m.loaded/m.total)));
         if(modelPct>=lastPctSaid+10){lastPctSaid=modelPct-modelPct%10;announce(t('st_model_pct',num(modelPct)))}}
-      modelListeners.forEach(f=>f());
-    }else if(m.type==='ready'){modelState='ready';modelPct=100;localStorage.setItem('hafiz.model','1');modelWaiters.splice(0).forEach(w=>w.res());modelListeners.forEach(f=>f())}
-    else if(m.type==='result'){const r=reqs.get(m.id);reqs.delete(m.id);r&&r.res(m)}
+      updateModelControls();
+    }else if(m.type==='ready'){
+      clearInterval(stallTimer);modelState='ready';modelPct=100;
+      try{localStorage.setItem('hafiz.model','1')}catch(e){}
+      modelWaiters.splice(0).forEach(w=>w.res());updateModelControls();
+    }else if(m.type==='result'){const r=reqs.get(m.id);reqs.delete(m.id);r&&r.res(m)}
     else if(m.type==='error'){
-      if(m.id!==undefined&&reqs.has(m.id)){const r=reqs.get(m.id);reqs.delete(m.id);r.rej(new Error(m.text))}
-      else{modelState='error';modelWaiters.splice(0).forEach(w=>w.rej(new Error(m.text)));modelListeners.forEach(f=>f())}
+      if(m.id!==undefined){const r=reqs.get(m.id);if(r){reqs.delete(m.id);r.rej(new Error(m.text))}}
+      else failModel(new Error(m.text));
     }
   };
-  W.onerror=e=>{console.log('worker error',e.message,e.filename,e.lineno);modelState='error';modelWaiters.splice(0).forEach(w=>w.rej(new Error('worker')));modelListeners.forEach(f=>f())};
+  worker.onerror=()=>{if(W===worker)failModel(new Error('worker'))};
 }
 function ensureModel(){
-  startWorker();
   if(modelState==='ready')return Promise.resolve();
-  if(modelState==='error')modelState='idle';
   return new Promise((res,rej)=>{
     modelWaiters.push({res,rej});
-    if(modelState!=='loading'){modelState='loading';lastPctSaid=-1;W.postMessage({type:'load'})}
+    if(modelState==='loading')return;
+    try{
+      startWorker();modelState='loading';lastProgAt=Date.now();updateModelControls();
+      stallTimer=setInterval(()=>{
+        const elapsed=Date.now()-lastProgAt;
+        if(elapsed>=180000){failModel(new Error('model stalled'));return}
+        if(elapsed>=60000){
+          if(S.run?.initializing)setStatus(t('st_model_stall'),true);
+          if(S.tab==='tasmii'||S.tab==='settings')announce(t('st_model_stall'),true);
+        }
+      },60000);
+      W.postMessage({type:'load'});
+    }catch(e){failModel(e)}
   });
 }
 async function transcribe(audio){
@@ -325,7 +357,7 @@ function renderTasmiiSetup(){
 }
 function updateModelNote(){
   const n=$('#tModel');if(!n)return;
-  n.textContent=modelState==='ready'?t('st_model_ready'):modelState==='loading'?t('st_model_pct',num(modelPct)):'';
+  n.textContent=modelState==='ready'?t('st_model_ready'):modelState==='loading'?t('st_model_pct',num(modelPct)):modelState==='error'?t('err_model'):'';
 }
 modelListeners.add(updateModelNote);
 
@@ -344,6 +376,7 @@ function renderSessionShell(){
      <button id="bPause">${t('b_pause')}</button>
      <button id="bHide">${settings.hide?t('b_show'):t('b_hide')}</button>
      <button id="bEnd" class="danger">${t('b_end')}</button>
+     <button id="bRetryModel"${modelState==='loading'?'':' hidden'}>${t('b_model_retry')}</button>
    </div>
    <div class="small" id="sessAttempt"></div>
   </div>`;
@@ -352,11 +385,13 @@ function renderSessionShell(){
   $('#bNext').onclick=()=>act('next');
   $('#bPause').onclick=()=>togglePause();
   $('#bEnd').onclick=()=>act('end');
+  $('#bRetryModel').onclick=retryModel;
+  $('#sessHead').textContent=t('st_loading_model');$('#sessHead').focus();
   $('#bHide').onclick=()=>{settings.hide=!settings.hide;saveSettings();$('#sessVerse').classList.toggle('hidden-text',settings.hide);$('#bHide').textContent=settings.hide?t('b_show'):t('b_hide')};
 }
 function act(a){
   const r=S.run;if(!r)return;
-  if(a==='end'){if(r.ended)r.mute=true;r.ended=true;r.act='end';S.paused=false;S.waiters.splice(0).forEach(f=>f())}else r.act=a;
+  if(a==='end'){if(r.ended)r.mute=true;r.ended=true;r.act='end';S.paused=false;if(r.initializing){endStartingSession(r);return}S.waiters.splice(0).forEach(f=>f())}else r.act=a;
   if(S.paused){S.paused=false;S.waiters.splice(0).forEach(f=>f());const b=$('#bPause');if(b)b.textContent=t('b_pause')}
   stopAudio();if(cap)cap.stop('act');
   ttsStop();
@@ -395,22 +430,34 @@ onInterrupt=()=>{ // phone call or system paused the audio
   if(S.run&&!S.paused)togglePause();
 };
 
+function endStartingSession(run){
+  run.cancelLoad?.();run.cancelLoad=null;
+  if(S.run!==run)return;
+  S.run=null;S.paused=false;stopAudio();ttsStop();renderTasmiiSetup();
+  if(S.tab==='tasmii')$('#h-tasmii').focus();
+}
+async function initSession(run){
+  run.initializing=true;
+  const cancel=new Promise(resolve=>{run.cancelLoad=()=>resolve('cancel')});
+  const progress=()=>{if(S.run===run&&modelState==='loading')setStatus(t('st_model_pct',num(modelPct)),true)};
+  modelListeners.add(progress);
+  const result=await Promise.race([Promise.all([ensureModel(),loadCoachIndex()]).then(()=>'ok',()=>'error'),cancel]);
+  modelListeners.delete(progress);run.initializing=false;run.cancelLoad=null;
+  if(S.run!==run||run.ended)return false;
+  if(result==='ok')return true;
+  endStartingSession(run);
+  if(result==='error'&&S.tab==='tasmii')announce(t('err_model'),true);
+  return false;
+}
 async function startSession(queue){
   // unlock audio + speech in this user gesture; draw the session screen at once, load the rest after
   audioCtx();try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
   S.paused=false;
   const run={id:Date.now(),ended:false,act:null,queue,results:[]};S.run=run;
   renderSessionShell();
-  await loadCoachIndex();
-  if(run.ended||S.run!==run)return;
+  if(!await initSession(run))return;
   setMediaSession();
-  if(modelState!=='ready'){
-    setStatus(t('st_loading_model'));
-    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
-    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
-    modelListeners.delete(un);
-  }
-  $('#sessHead').focus();
+  if(S.tab==='tasmii')$('#sessHead').focus();
   await coachSay('start',true);
   for(let i=0;i<queue.length&&!run.ended;i++){
     await doVerse(run,queue[i][0],queue[i][1],i,queue.length);
@@ -552,14 +599,7 @@ async function startTest(queue){
   S.paused=false;
   const run={id:Date.now(),ended:false,act:null,queue,results:[],test:true};S.run=run;
   renderSessionShell();$('#bRepeat').hidden=true;$('#bHide').hidden=true;$('#bEnd').textContent=t('test_cancel');
-  await loadCoachIndex();
-  if(run.ended||S.run!==run)return;
-  if(modelState!=='ready'){
-    setStatus(t('st_loading_model'));
-    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
-    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
-    modelListeners.delete(un);
-  }
+  if(!await initSession(run))return;
   setMediaSession();
   $('#sessHead').textContent=t('test_h');$('#sessHead').focus();
   await coachSay('test_start',true);
@@ -713,14 +753,7 @@ async function startHizb(s0,a0,k){
   renderSessionShell();
   for(const id of ['bRepeat','bNext','bHide']){const b=$('#'+id);if(b)b.hidden=true}
   $('#bEnd').textContent=t('hz_b_end');$('#bStopRec').textContent=t('hz_b_done');
-  await loadCoachIndex();
-  if(run.ended||S.run!==run)return;
-  if(modelState!=='ready'){
-    setStatus(t('st_loading_model'));
-    const un=()=>{if(modelState==='loading'&&!S.paused)setStatus(t('st_model_pct',num(modelPct)),true)};modelListeners.add(un);
-    try{await ensureModel()}catch(e){modelListeners.delete(un);announce(t('err_model'),true);setStatus(t('err_model'),true);S.run=null;setTimeout(renderTasmiiSetup,3500);return}
-    modelListeners.delete(un);
-  }
+  if(!await initSession(run))return;
   setMediaSession();
   $('#sessHead').focus();
   let pos=[s0,Math.min(Math.max(1,a0),Q[s0-1].a.length)],idx=0,retries=0;
@@ -889,7 +922,7 @@ function qJumpTo(d){
   if(!qrun){qPlay(0);return}
   qrun.jump=d;qrun.paused=false;qUi();stopAudio();
 }
-function stopSessionAudio(){if(S.run){S.run.ended=true;S.run=null;S.paused=false;S.waiters.splice(0).forEach(f=>f())}}
+function stopSessionAudio(){if(S.run){const r=S.run;r.ended=true;if(r.initializing){endStartingSession(r);return}S.run=null;S.paused=false;S.waiters.splice(0).forEach(f=>f())}}
 async function cachedCount(s){
   const c=await caches.open(AUDIO_CACHE);let k=0;
   for(let a=1;a<=Q[s-1].a.length;a++)if(await c.match(audioUrl(settings.reciter,s,a)))k++;
@@ -1111,14 +1144,20 @@ function renderSettings(){
   const rSample=async()=>{audioCtx();stopAudio();const src=await srcFor(audioUrl(settings.reciter,1,2));await playSrc(src,+settings.speed||1,rvolNow())};
   $('#sRSpeed').onchange=$('#sRVol').onchange=rSample;$('#sRTest').onclick=rSample;
   $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
-  $('#sEngine').onclick=async()=>{
-    const st=$('#sEngSt');const upd=()=>{st.textContent=modelState==='ready'?t('st_model_ready'):modelState==='error'?t('err_model'):t('st_model_pct',num(modelPct))};
-    modelListeners.add(upd);upd();
-    try{await ensureModel()}catch(e){}
-    upd();announce(st.textContent);
+  updateSettingsEngine();
+  $('#sEngine').onclick=()=>{
+    if(modelState==='loading')retryModel();
+    else ensureModel().catch(()=>{});
   };
   $('#sReset').onclick=()=>{stats={verses:{},words:{},sessions:[],tests:[],tverses:{},twords:{}};saveStats();announce(t('s_stats_confirm'));renderSettings()};
 }
+
+function updateSettingsEngine(){
+  const st=$('#sEngSt'),b=$('#sEngine');if(!st||!b)return;
+  st.textContent=modelState==='ready'?t('st_model_ready'):modelState==='error'?t('err_model'):modelState==='loading'?t('st_model_pct',num(modelPct)):'';
+  b.textContent=modelState==='loading'?t('b_model_retry'):t('s_engine_dl');
+}
+modelListeners.add(updateSettingsEngine);
 
 /* ---------- shell ---------- */
 function applyLang(){
