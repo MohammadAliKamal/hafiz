@@ -68,15 +68,16 @@ function setGain(v){
   }catch(e){}
 }
 function gainIdle(){try{if(gctx&&gctx.state==='running')gctx.suspend()}catch(e){}}
-function playSrc(src,rate=1,vol=1){
+function playSrc(src,rate=1,vol=1,offset=0){
   toSpeaker(true);stopAudio();progAt=performance.now();setGain(vol);
   return new Promise(res=>{
-    pending={res};
+    const request={res};pending=request;
+    A.onloadedmetadata=offset>0?()=>{if(pending===request&&Number.isFinite(A.duration))try{A.currentTime=Math.min(offset,Math.max(0,A.duration-.1))}catch(e){}}:null;
     A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
     A.preservesPitch=true;A.webkitPreservesPitch=true;
-    A.onended=()=>{gainIdle();if(pending){pending=null;res('ended')}};
-    A.onerror=()=>{if(pending){pending=null;res('error')}};
-    const p=A.play();if(p&&p.catch)p.catch(()=>{if(pending){pending=null;res('error')}});
+    A.onended=()=>{gainIdle();if(pending===request){pending=null;res('ended')}};
+    A.onerror=()=>{if(pending===request){pending=null;res('error')}};
+    const p=A.play();if(p&&p.catch)p.catch(()=>{if(pending===request){pending=null;res('error')}});
   });
 }
 A.addEventListener('pause',()=>{
@@ -728,82 +729,130 @@ function renderQuran(){
    <div id="qAudioCtl" ${d==='text'?'hidden':''}>
     <label for="qSpeed">${t('q_speed')}</label><select id="qSpeed">${[0.5,0.75,1,1.25,1.5].map(x=>`<option value="${x}"${x===settings.speed?' selected':''}>${num(x)}×</option>`).join('')}</select>
     <label for="qRep">${t('q_repeat')}</label><select id="qRep">${[1,2,3,5,10].map(x=>`<option value="${x}"${x===settings.repeat?' selected':''}>${x===1?t('q_once'):t('q_times',num(x))}</option>`).join('')}</select>
-    <div class="row"><button class="primary" id="qPlay">${t('q_play_surah')}</button><button id="qPause" hidden>${t('q_pause')}</button></div>
-    <div class="row"><button id="qPrev">${t('q_prev')}</button><button id="qNext">${t('q_next')}</button></div>
-    <div class="row"><button id="qDl">${t('q_dl')}</button><button id="qDlRm" class="danger">${t('q_dl_rm')}</button></div>
+    <div class="row"><button id="qDl">${t('q_dl')}</button></div>
     <div id="qDlState" class="small"></div>
     <div class="meter" aria-hidden="true"><i id="qMeter"></i></div>
    </div>
    <div id="qNow" class="status"></div>
   </div>
   <h3>${t('q_verses')}</h3>
-  <ol class="verses" id="qList" ${d==='audio'?'hidden':''} lang="ar" dir="rtl">${Q[s-1].a.map((v,i)=>`<li><button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}: ${esc(v)}"${d==='text'?' disabled':''}><span class="num" aria-hidden="true">${num(i+1)}</span> ${esc(v)}</button></li>`).join('')}</ol>`;
+  <ol class="verses" id="qList" ${d==='audio'?'hidden':''} lang="ar" dir="rtl">${Q[s-1].a.map((v,i)=>`<li><button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}: ${esc(v)}"${d==='text'?' disabled':''}><span class="num" aria-hidden="true">${num(i+1)}</span> ${esc(v)}</button></li>`).join('')}</ol>${d==='text'?'':playerBar('quran',s)}`;
   $('#qSurah').onchange=e=>{qStop();settings.qSurah=+e.target.value;saveSettings();renderQuran()};
-  $('#qRec').onchange=e=>{qStop();settings.reciter=e.target.value;saveSettings();updateDlState()};
+  $('#qRec').onchange=e=>{qStop();settings.reciter=e.target.value;saveSettings();renderQuran()};
   $('#qDisp').onchange=e=>{settings.display=e.target.value;saveSettings();if(e.target.value==='text')qStop();renderQuran()};
   $('#qSpeed').onchange=e=>{settings.speed=+e.target.value;saveSettings();if(pending){A.playbackRate=settings.speed;A.defaultPlaybackRate=settings.speed}};
   $('#qRep').onchange=e=>{settings.repeat=+e.target.value;saveSettings()};
-  $('#qPlay').onclick=()=>qPlay(0);
-  $('#qPause').onclick=qTogglePause;
-  $('#qPrev').onclick=()=>qJumpTo(-1);
-  $('#qNext').onclick=()=>qJumpTo(1);
+  wirePlayer('quran');
   $('#qDl').onclick=qDownload;
-  $('#qDlRm').onclick=qRemove;
-  $('#qList').onclick=e=>{const b=e.target.closest('button[data-v]');if(b&&d!=='text')qPlay(+b.dataset.v-1)};
-  if(d!=='text')updateDlState();
+  $('#qList').onclick=e=>{const b=e.target.closest('button[data-v]');if(b&&d!=='text')qPlay('quran',+b.dataset.v-1)};
+  if(d!=='text'){updateDlState();const p=position('quran');if(p.i||p.sec||matching('quran'))qMark('quran',s,p.i,false)}
 }
-let qrun=null,qdl=null;
-function qUi(){
-  dlUi();
-  const p=$('#qPause'),pl=$('#qPlay');if(!p)return;
-  const active=!!qrun&&!qrun.ended;p.hidden=!active;
-  p.textContent=qrun&&qrun.paused?t('q_resume'):t('q_pause');
+let qrun=null,qdl=null,dlEpoch=0,dlList=[];
+const playPos=(()=>{try{return JSON.parse(localStorage.getItem('hafiz.playback'))||{}}catch(e){return {}}})();
+const target=mode=>mode==='downloads'?[S.dlRec,S.dlPlay]:[settings.reciter,settings.qSurah];
+function position(mode){const [rec,s]=target(mode),p=playPos[mode];return p?.rec===rec&&p.s===s&&Number.isInteger(p.i)&&p.i>=0&&p.i<Q[s-1]?.a.length?p:{i:0,sec:0}}
+function remember(mode,rec,s,i,sec){if(s&&i<Q[s-1].a.length)playPos[mode]={rec,s,i,sec};savePlayback()}
+function savePlayback(){try{localStorage.setItem('hafiz.playback',JSON.stringify(playPos))}catch(e){}}
+const matching=mode=>{const [rec,s]=target(mode);return qrun?.mode===mode&&qrun.rec===rec&&qrun.s===s?qrun:null};
+function neighbor(mode,rec,s,d,list=dlList){
+  if(!s)return null;
+  if(mode==='quran')return Q[s+d-1]?s+d:null;
+  const eligible=list.filter(x=>x.rec===rec&&x.n===x.tot);
+  return (d>0?eligible.find(x=>x.s>s):eligible.reverse().find(x=>x.s<s))?.s??null;
 }
-function qStop(){if(qrun){qrun.ended=true}stopAudio();qrun=null;qUi();if(onInterrupt===qInterrupt)onInterrupt=defaultInterrupt}
+const controls=[['NextSurah','play_next_surah','surah-nav'],['Next','dl_forward','verse-nav','q_next'],['Play','dl_play','primary play-toggle'],['Prev','dl_rewind','verse-nav','q_prev'],['PrevSurah','play_prev_surah','surah-nav']];
+const compact=matchMedia('(max-width:340px)');
+const prefix=mode=>mode==='downloads'?'dl':'q';
+function orderControls(row){const n=row.querySelector('[id$=NextSurah]'),p=row.querySelector('[id$=PrevSurah]');if(!n||!p)return;if(compact.matches){if(n.nextElementSibling!==p)n.after(p)}else if(row.lastElementChild!==p)row.append(p)}
+compact.addEventListener?.('change',()=>document.querySelectorAll('.player-bar .dl-ctl').forEach(orderControls));
+function playerBar(mode,s){const p=prefix(mode);return `<section class="player-bar" aria-label="${t('play_controls')}">
+  <div class="jump-row"><label for="${p}Jump">${t('play_jump')}</label><select id="${p}Jump">${verseOptions(s,1)}</select><button id="${p}Go">${t('play_go')}</button></div>
+  <label for="${p}Seek">${t('play_seek')}</label><input id="${p}Seek" type="range" min="0" max="1" step="0.5" value="0" disabled>
+  <div class="dl-ctl" dir="ltr">${controls.map(([id,key,cls,alt])=>`<button id="${p}${id}" class="${cls}"${alt?` aria-label="${t(alt)}"`:''}>${t(key)}</button>`).join('')}</div>
+  <label for="${p}Vol">${t('s_rvol')}</label><input id="${p}Vol" type="range" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪">
+  </section>`}
+function updateSeek(mode){const x=$('#'+prefix(mode)+'Seek');if(!x)return;
+  const ready=matching(mode)?.media&&pending&&Number.isFinite(A.duration)&&A.duration>0;x.disabled=!ready;
+  if(!ready){x.value=0;x.removeAttribute('aria-valuetext');return}
+  x.max=A.duration;if(!x.matches(':active'))x.value=A.currentTime;
+  x.setAttribute('aria-valuetext',t('play_seconds',num(Math.round(A.currentTime)),num(Math.round(A.duration))));
+}
+function playerState(mode){const p=prefix(mode),b=$('#'+p+'Play');if(!b)return;
+  const run=matching(mode),[rec,s]=target(mode),i=run?.i??position(mode).i;
+  b.textContent=t(run?(run.paused?'q_resume':'q_pause'):'dl_play');
+  const jump=$('#'+p+'Jump');if(!jump.dataset.chosen&&document.activeElement!==jump)jump.value=Math.min(Q[s-1].a.length,i+1);
+  for(const [id,d] of [['Next',1],['Prev',-1]])$('#'+p+id).disabled=i+d<0||i+d>=Q[s-1].a.length;
+  for(const [id,d] of [['NextSurah',1],['PrevSurah',-1]])$('#'+p+id).disabled=!neighbor(mode,rec,s,d);
+  updateSeek(mode);
+}
+function playerFocus(mode,id){if(!id||S.tab!==mode)return;const control=document.getElementById(id);(control&&!control.disabled?control:$('#'+prefix(mode)+'Play'))?.focus({preventScroll:true})}
+async function setPlaybackSurah(mode,s){if(mode==='quran'){settings.qSurah=s;saveSettings();renderQuran()}else{S.dlPlay=s;await renderDownloads()}}
+async function jumpSurah(mode,d,id){
+  const [rec,s]=target(mode),next=neighbor(mode,rec,s,d);if(!next)return;
+  const run=matching(mode),playing=run&&!run.paused;
+  if(run)qStop();remember(mode,rec,next,0,0);await setPlaybackSurah(mode,next);
+  if(S.tab!==mode||target(mode)[1]!==next)return;
+  if(playing)qPlay(mode,0);playerFocus(mode,id);announce(sName(next));
+}
+function wirePlayer(mode){const p=prefix(mode),get=id=>$('#'+p+id),play=get('Play');if(!play)return;
+  orderControls(play.parentElement);
+  play.onclick=()=>matching(mode)?qTogglePause():qPlay(mode);
+  get('Next').onclick=()=>qJumpTo(1,mode);get('Prev').onclick=()=>qJumpTo(-1,mode);
+  get('NextSurah').onclick=e=>jumpSurah(mode,1,e.currentTarget.id);get('PrevSurah').onclick=e=>jumpSurah(mode,-1,e.currentTarget.id);
+  const jump=get('Jump');jump.onchange=()=>{jump.dataset.chosen='1'};get('Go').onclick=()=>{const i=+jump.value-1;delete jump.dataset.chosen;qPlay(mode,i)};
+  get('Seek').oninput=e=>{if(matching(mode)?.media&&pending&&!e.target.disabled)try{A.currentTime=Math.min(+e.target.value,A.duration-.05);checkpointPlayback();updateSeek(mode)}catch(e){}};
+  get('Vol').oninput=e=>{settings.rvol=+e.target.value;saveSettings();if(qrun?.media)setGain(rvolNow());for(const id of ['qVol','dlVol']){const n=$('#'+id);if(n){n.value=settings.rvol;n.setAttribute('aria-valuetext',num(settings.rvol)+'٪')}}};
+  playerState(mode);
+}
+function qUi(){playerState('quran');playerState('downloads')}
 const defaultInterrupt=onInterrupt;
+function checkpointPlayback(){if(qrun?.media&&pending)remember(qrun.mode,qrun.rec,qrun.s,qrun.i,A.currentTime||0)}
+function qStop(){if(qrun){checkpointPlayback();qrun.ended=true;qrun.wake?.()}stopAudio();qrun=null;qUi();if(onInterrupt===qInterrupt)onInterrupt=defaultInterrupt}
 function qInterrupt(){if(qrun&&!qrun.paused)qTogglePause()}
-function qTogglePause(){
-  if(!qrun)return;
-  if(!qrun.paused){qrun.paused=true;userPaused=true;try{A.pause()}catch(e){}userPaused=false}
-  else{qrun.paused=false;if(pending&&A.paused)A.play().catch(()=>{})}
-  qUi();announce(qrun.paused?t('q_pause'):t('q_resume'));
+function qTogglePause(){const run=qrun;if(!run)return;run.paused=!run.paused;progAt=performance.now();
+  if(run.paused){checkpointPlayback();userPaused=true;try{A.pause()}finally{userPaused=false}}
+  else{run.wake?.();if(run.media&&pending&&A.paused)A.play().catch(()=>{})}
+  qUi();announce(t(run.paused?'q_pause':'q_resume'));
 }
-let qCur=0;
-function qMark(i){
-  qCur=i;dlMark(i);
-  document.querySelectorAll('#qList button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
-  const b=$(`#qList button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'center'})}
-  const nw=$('#qNow');if(nw)nw.textContent=t('q_now',num(i+1));
-  const m=$('#qMeter');if(m)m.style.width=(100*(i+1)/Q[settings.qSurah-1].a.length)+'%';
-  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(settings.qSurah)} - ${i+1}`,artist:'حافظ'});
-}
-async function qPlay(start){
-  audioCtx();
-  qStop();stopSessionAudio();
-  const run={ended:false,paused:false,jump:null};qrun=run;onInterrupt=qInterrupt;
-  const s=settings.qSurah,n=Q[s-1].a.length;
-  setMediaSession();qUi();
-  let i=start;
-  while(i<n&&!run.ended){
-    qMark(i);
-    let aborted=false;
-    for(let r=0;r<settings.repeat&&!run.ended;r++){
-      const src=await srcFor(audioUrl(settings.reciter,s,i+1));
-      const res=await playSrc(src,settings.speed,rvolNow());
-      if(run.ended)return;
-      if(res==='error'&&!navigator.onLine){announce(t('q_offline'),true);qStop();return}
-      if(res==='aborted'){if(run.jump!==null){aborted=true;break}if(run.paused){/* aborted by pause path? */}}
+function qMark(mode,s,i,scroll=true){if(mode==='downloads'){dlMark(i,scroll);return}
+  document.querySelectorAll('#qList [aria-current]').forEach(x=>x.removeAttribute('aria-current'));
+  const b=$(`#qList button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');if(scroll&&S.tab==='quran'){
+    b.scrollIntoView({block:'center'});const bar=$('#panel-quran .player-bar');if(bar&&getComputedStyle(bar).position==='sticky'){
+      const r=b.getBoundingClientRect(),end=bar.getBoundingClientRect().top-8;
+      const shift=r.height>end-16?r.top-16:r.bottom-end;if(shift>0)window.scrollBy(0,Math.ceil(shift));
     }
-    if(run.ended)return;
-    if(run.jump!==null){i=Math.max(0,Math.min(n-1,i+run.jump));run.jump=null;continue}
-    i++;
-  }
-  if(!run.ended){qStop();announce(t('q_ended'));const nw=$('#qNow');if(nw)nw.textContent=t('q_ended')}
+  }}
+  const n=$('#qNow');if(n)n.textContent=t('q_now',num(i+1));const meter=$('#qMeter');if(meter)meter.style.width=(100*(i+1)/Q[s-1].a.length)+'%';
+  if(scroll&&'mediaSession' in navigator)try{navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(s)} - ${i+1}`,artist:'حافظ'})}catch(e){}
 }
-function qJumpTo(d){
-  if(!qrun){qPlay(0);return}
-  qrun.jump=d;qrun.paused=false;qUi();stopAudio();
+async function cachedAudio(url){try{const r=await(await caches.open(AUDIO_CACHE)).match(url);if(r)return URL.createObjectURL(new Blob([await r.blob()],{type:'audio/mpeg'}))}catch(e){}return null}
+async function playGate(run){while(run.paused&&!run.ended)await new Promise(resolve=>{run.wake=resolve});run.wake=null}
+async function qPlay(mode,start){const [rec,s]=target(mode);if(!rec||!s)return;
+  const p=position(mode);qStop();audioCtx();stopSessionAudio();
+  const run={mode,rec,s,i:start??p.i,sec:start==null?p.sec:0,ended:false,paused:false,media:false,lastAt:0};qrun=run;onInterrupt=qInterrupt;setMediaSession();qUi();
+  try{for(;;){
+    while(run.i<Q[run.s-1].a.length){await playGate(run);if(run.ended)return;
+      qMark(mode,run.s,run.i);remember(mode,rec,run.s,run.i,run.sec||0);qUi();
+      for(let r=0;r<settings.repeat;r++){
+        await playGate(run);if(run.ended)return;
+        const url=audioUrl(rec,run.s,run.i+1),local=await cachedAudio(url),src=local||(mode==='quran'?url:null);
+        try{await playGate(run);if(run.ended)return;if(!src)throw Error('missing');
+          run.media=true;const result=await playSrc(src,settings.speed,rvolNow(),run.sec||0);run.media=false;
+          if(run.ended)return;if(result!=='ended')throw Error('playback');run.sec=0;
+        }finally{if(local)URL.revokeObjectURL(local)}
+      }run.i++;
+    }
+    const next=neighbor(mode,rec,run.s,1,mode==='downloads'?await downloadedList():dlList);if(run.ended)return;
+    if(!next){delete playPos[mode];savePlayback();qStop();announce(t(mode==='downloads'?'play_downloads_end':'q_ended'));return}
+    const focused=document.activeElement,id=focused?.closest('#panel-'+mode)?focused.id:null;
+    run.s=next;run.i=0;run.sec=0;remember(mode,rec,next,0,0);await setPlaybackSurah(mode,next);
+    if(!run.ended){if(document.activeElement===document.body)playerFocus(mode,id);announce(sName(next))}
+  }}catch(e){if(qrun===run){qStop();announce(t(mode==='downloads'?'play_missing':'play_error'),true)}}
 }
+function qJumpTo(d,mode=qrun?.mode||'quran'){const [,s]=target(mode);if(!s)return;qPlay(mode,Math.max(0,Math.min(Q[s-1].a.length-1,(matching(mode)?.i??position(mode).i)+d)))}
+for(const ev of ['timeupdate','loadedmetadata','seeked'])A.addEventListener(ev,()=>{if(!qrun?.media||!pending)return;updateSeek(qrun.mode);const now=Date.now();if(ev==='seeked'||ev==='timeupdate'&&now-qrun.lastAt>=1000){qrun.lastAt=now;checkpointPlayback()}});
+window.addEventListener('pagehide',checkpointPlayback);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpointPlayback()});
 function stopSessionAudio(){if(S.run){const r=S.run;r.ended=true;if(r.test){act('end');return}if(r.initializing){endStartingSession(r);return}S.run=null;S.paused=false;S.waiters.splice(0).forEach(f=>f())}}
 async function cachedCount(s){
   const c=await caches.open(AUDIO_CACHE);let k=0;
@@ -815,8 +864,8 @@ async function updateDlState(){
   try{const s=settings.qSurah,k=await cachedCount(s);n.textContent=t('q_dl_state',num(k),num(Q[s-1].a.length))}catch(e){}
 }
 async function qDownload(){
-  if(qdl)return;qdl={};
-  const s=settings.qSurah,n=Q[s-1].a.length,rec=settings.reciter;
+  if(qdl)return;
+  const s=settings.qSurah,n=Q[s-1].a.length,rec=settings.reciter;qdl={s,rec};
   const c=await caches.open(AUDIO_CACHE);let done=0,idx=1,lastSaid=-1,fail=0;
   const say=()=>{const st=$('#qDlState');if(st)st.textContent=t('q_dl_prog',num(done),num(n));const p=Math.floor(100*done/n);if(p>=lastSaid+20){lastSaid=p-p%20;announce(t('q_dl_prog',num(done),num(n)))}};
   const worker=async()=>{
@@ -830,29 +879,17 @@ async function qDownload(){
   if(fail){announce(t('q_offline'),true)}else announce(t('q_dl_done'));
   updateDlState();if(S.tab==='downloads')renderDownloads();
 }
-async function qRemove(){
-  const s=settings.qSurah,c=await caches.open(AUDIO_CACHE);
-  for(let a=1;a<=Q[s-1].a.length;a++)await c.delete(audioUrl(settings.reciter,s,a));
-  announce(t('q_dl_rm_done'));updateDlState();if(S.tab==='downloads')renderDownloads();
-}
-
 /* ---------- Downloads tab ---------- */
-function dlUi(){
-  const p=$('#dlPlay');if(!p)return;
-  const active=!!qrun&&!qrun.ended;
-  p.textContent=active&&!qrun.paused?t('q_pause'):t('dl_play');
-  p.setAttribute('aria-label',p.textContent);
-}
-function dlMark(i){
+function dlMark(i,scroll=true){
   const big=$('#dlBig');if(!big)return;
-  const s=settings.qSurah,n=Q[s-1].a.length;
+  const s=S.dlPlay,n=Q[s-1].a.length;
   big.textContent=num(i+1);
   const info=$('#dlInfo');if(info)info.textContent=t('dl_verse',num(i+1),num(n));
   const vt=$('#dlText');if(vt)vt.textContent=Q[s-1].a[i];
   const pg=$('#dlPage');if(pg){const p=PAGES&&PAGES[s-1]&&PAGES[s-1][i];pg.textContent=p?t('dl_page',num(p),num(604)):''}
   document.querySelectorAll('#dlGrid button[aria-current]').forEach(b=>b.removeAttribute('aria-current'));
-  const b=$(`#dlGrid button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');b.scrollIntoView({block:'nearest'})}
-  if('mediaSession' in navigator)try{navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(s)} - ${i+1}`,artist:'حافظ'})}catch(e){}
+  const b=$(`#dlGrid button[data-v="${i+1}"]`);if(b){b.setAttribute('aria-current','true');if(scroll&&S.tab==='downloads')b.scrollIntoView({block:'nearest'})}
+  if(scroll&&'mediaSession' in navigator)try{navigator.mediaSession.metadata=new MediaMetadata({title:`${sName(s)} - ${i+1}`,artist:'حافظ'})}catch(e){}
 }
 async function downloadedList(){
   const c=await caches.open(AUDIO_CACHE),ks=await c.keys(),by={};
@@ -862,53 +899,61 @@ async function downloadedList(){
   out.sort((a,b)=>a.s-b.s||a.rec.localeCompare(b.rec));
   return out;
 }
+function focusDownloads(id){if(S.tab==='downloads')$(id)?.focus()}
+function dlBack(label){return `<div class="download-back"><button id="dlBack" aria-label="${t(label)}"><span class="back-glyph" aria-hidden="true">←</span> ${t(label)}</button></div>`}
+function backDownloads(){
+  if(!S.dlRec)return false;
+  if(S.dlPlay){if(qrun?.mode==='downloads')qStop();S.dlPlay=null;renderDownloads().then(()=>focusDownloads('#dlRecH'))}
+  else{S.dlRec=null;renderDownloads().then(()=>focusDownloads('#h-downloads'))}return true;
+}
+function deleteDialog(rec,s,origin){
+  const dlg=$('#dlConfirm');if(!dlg||dlg.open)return;
+  dlg.innerHTML=`<h3 id="dlConfirmText">${esc(t('play_delete_question',sName(s)))}</h3><div class="row"><button id="dlKeep">${t('sum_cancel')}</button><button class="danger" id="dlDeleteYes">${t('q_dl_rm')}</button></div>`;
+  const close=()=>{if(dlg.open)dlg.close();origin.focus()};$('#dlKeep').onclick=close;dlg.oncancel=e=>{e.preventDefault();close()};
+  $('#dlDeleteYes').onclick=async e=>{
+    if(qdl?.rec===rec&&qdl.s===s){close();announce(t('play_download_busy'),true);return}
+    e.currentTarget.disabled=true;
+    try{if(qrun?.mode==='downloads'&&qrun.s===s&&qrun.rec===rec)qStop();const c=await caches.open(AUDIO_CACHE);
+      for(let i=1;i<=Q[s-1].a.length;i++)await c.delete(audioUrl(rec,s,i));
+      if(playPos.downloads?.rec===rec&&playPos.downloads.s===s){delete playPos.downloads;savePlayback()}
+      if(dlg.open)dlg.close();await renderDownloads();focusDownloads(S.dlRec?'#dlRecH':'#h-downloads');announce(t('q_dl_rm_done'));updateDlState();
+    }catch(e){close();announce(t('play_delete_error'),true)}
+  };
+  if(dlg.showModal){dlg.showModal();$('#dlKeep').focus()}else if(confirm(t('play_delete_question',sName(s))))$('#dlDeleteYes').click();
+}
 async function renderDownloads(){
-  const P=$('#panel-downloads');if(!P)return;
-  let list=[];try{list=await downloadedList()}catch(e){}
+  const P=$('#panel-downloads'),epoch=++dlEpoch;if(!P)return;
+  let list=[];try{list=await downloadedList()}catch(e){}if(epoch!==dlEpoch)return;dlList=list;
   const rn=id=>{const r=RECITERS.find(x=>x[0]===id);return r?(lang()==='ar'?r[1]:r[2]):id};
-  const recs=[...new Set(list.map(x=>x.rec))];
-  if(S.dlRec&&!recs.includes(S.dlRec)){S.dlRec=null;S.dlPlay=null}
-  const focus=id=>{const h=$(id);h&&h.focus()};
+  const recs=[...new Set(list.map(x=>x.rec))],saved=playPos.downloads;
+  if(!recs.includes(S.dlRec)){S.dlRec=null;S.dlPlay=null}
+  if(S.dlPlay&&!list.some(x=>x.rec===S.dlRec&&x.s===S.dlPlay))S.dlPlay=null;
   if(S.dlPlay&&S.dlRec){
     const s=S.dlPlay,n=Q[s-1].a.length,show=settings.dlShow!==false;
-    P.innerHTML=`<div class="row"><button id="dlBack">${t('dl_back_s')}</button></div>
-    <h2 id="h-downloads" tabindex="-1" class="dl-title">${esc(rn(S.dlRec))}، ${esc(sName(s))}</h2>
+    P.innerHTML=`${dlBack('dl_back_s')}<h2 id="h-downloads" tabindex="-1" class="dl-title">${esc(rn(S.dlRec))}، ${esc(sName(s))}</h2>
     <div class="row"><button id="dlShow">${show?t('dl_hide'):t('dl_show')}</button></div>
-    <div class="card dl-stage">
-     <div id="dlBig" class="dl-big" aria-hidden="true"></div>
-     <div id="dlInfo" class="dl-info" role="status" aria-live="polite" aria-atomic="true"></div>
-     <div id="dlText" class="dl-text" lang="ar" dir="rtl" aria-live="polite" aria-atomic="true" ${show?'':'hidden'}></div>
-     <div id="dlGrid" class="dl-grid" role="group" aria-label="${t('verses_nums')}" dir="rtl">${Array.from({length:n},(_,i)=>`<button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}"><span aria-hidden="true">${num(i+1)}</span></button>`).join('')}</div>
-     <div id="dlPage" class="dl-page"></div>
-    </div>
-    <div class="dl-bar"><div class="dl-ctl" dir="ltr"><button id="dlRew">${t('dl_rewind')}</button><button id="dlPlay" class="primary">${t('dl_play')}</button><button id="dlFwd">${t('dl_forward')}</button></div>
-    <div class="dl-vol"><label for="dlVol">${t('s_rvol')}</label><input type="range" id="dlVol" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div></div>`;
-    $('#dlBack').onclick=()=>{qStop();S.dlPlay=null;renderDownloads().then(()=>focus('#dlRecH'))};
-    $('#dlShow').onclick=()=>{settings.dlShow=settings.dlShow===false;saveSettings();const sh=settings.dlShow!==false;$('#dlText').hidden=!sh;const b=$('#dlShow');b.textContent=sh?t('dl_hide'):t('dl_show')};
-    $('#dlRew').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(-1);else qPlay(Math.max(0,qCur-1))};
-    $('#dlFwd').onclick=()=>{if(qrun&&!qrun.ended)qJumpTo(1);else qPlay(Math.min(n-1,qCur+1))};
-    $('#dlPlay').onclick=()=>{if(qrun&&!qrun.ended)qTogglePause();else qPlay(qCur)};
-    syncTabsA11y();
-    $('#dlGrid').onclick=e=>{const b=e.target.closest('button[data-v]');if(b)qPlay(+b.dataset.v-1)};
-    $('#dlVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings();setGain(rvolNow())};
-    dlMark(Math.min(qCur,n-1));dlUi();
-    return;
+    <div class="card dl-stage"><div id="dlBig" class="dl-big" aria-hidden="true"></div><div id="dlInfo" class="dl-info" role="status"></div>
+    <div id="dlText" class="dl-text" lang="ar" dir="rtl"${show?'':' hidden'}></div>
+    <div id="dlGrid" class="dl-grid" role="group" aria-label="${t('verses_nums')}" dir="rtl">${Array.from({length:n},(_,i)=>`<button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}">${num(i+1)}</button>`).join('')}</div><div id="dlPage" class="dl-page"></div></div>${playerBar('downloads',s)}`;
+    $('#dlBack').onclick=backDownloads;
+    $('#dlShow').onclick=()=>{settings.dlShow=settings.dlShow===false;saveSettings();$('#dlText').hidden=!settings.dlShow;$('#dlShow').textContent=t(settings.dlShow?'dl_hide':'dl_show')};
+    $('#dlGrid').onclick=e=>{const b=e.target.closest('button[data-v]');if(b)qPlay('downloads',+b.dataset.v-1)};
+    dlMark(matching('downloads')?.i??position('downloads').i,false);wirePlayer('downloads');return;
   }
   let body;
   if(!list.length)body=`<p>${t('dl_none')}</p>`;
-  else if(!S.dlRec)body=`<ul class="dl-list">${recs.map(r=>{const k=list.filter(x=>x.rec===r).length;return `<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(k)))}</button></li>`}).join('')}</ul>`;
-  else{
-    const items=list.filter(x=>x.rec===S.dlRec);
-    body=`<div class="row"><button id="dlBack">${t('dl_back')}</button></div><h3 id="dlRecH" tabindex="-1">${esc(rn(S.dlRec))}</h3>
-    <ol class="dl-list" lang="ar" dir="rtl">${items.map(x=>`<li><button data-s="${x.s}">${esc(t('dl_sitem',num(x.s),sName(x.s)))}</button></li>`).join('')}</ol>`;
-  }
+  else if(!S.dlRec)body=`${saved&&list.some(x=>x.rec===saved.rec&&x.s===saved.s)?`<div class="row"><button id="dlResume">${esc(t('play_resume_at',sName(saved.s),num(saved.i+1)))}</button></div>`:''}<ul class="dl-list">${recs.map(r=>`<li><button data-rec="${esc(r)}">${esc(t('dl_rec_item',rn(r),num(list.filter(x=>x.rec===r).length)))}</button></li>`).join('')}</ul>`;
+  else body=`${dlBack('dl_back')}<h3 id="dlRecH" tabindex="-1">${esc(rn(S.dlRec))}</h3><ol class="dl-list" lang="ar" dir="rtl">${list.filter(x=>x.rec===S.dlRec).map(x=>`<li class="download-row"><button data-s="${x.s}">${esc(t('dl_item',num(x.s),sName(x.s),num(x.n),num(x.tot)))}</button><button class="danger download-delete" data-del="${x.s}" aria-label="${esc(t('play_delete_label',sName(x.s)))}">${t('play_delete_short')}</button></li>`).join('')}</ol><dialog id="dlConfirm" aria-labelledby="dlConfirmText"></dialog>`;
   P.innerHTML=`<h2 id="h-downloads" tabindex="-1">${t('tab_dl')}</h2>`+body;
-  syncTabsA11y();
-  const bk=$('#dlBack');if(bk)bk.onclick=()=>{S.dlRec=null;renderDownloads().then(()=>focus('#h-downloads'))};
-  P.querySelectorAll('button[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>focus('#dlRecH'))});
-  P.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{
-    const x=+b.dataset.s;qStop();settings.reciter=S.dlRec;settings.qSurah=x;saveSettings();S.dlPlay=x;qCur=0;
-    renderDownloads().then(()=>{focus('#h-downloads');qPlay(0)});
+  if($('#dlBack'))$('#dlBack').onclick=backDownloads;
+  async function open(s){if(qrun?.mode==='downloads')qStop();S.dlPlay=s;await renderDownloads();if(S.tab==='downloads'&&S.dlPlay===s){focusDownloads('#h-downloads');qPlay('downloads')}}
+  if($('#dlResume'))$('#dlResume').onclick=()=>{S.dlRec=saved.rec;open(saved.s)};
+  P.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>{S.dlRec=b.dataset.rec;renderDownloads().then(()=>focusDownloads('#dlRecH'))});
+  P.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>open(+b.dataset.s));
+  P.querySelectorAll('[data-del]').forEach(b=>{const row=b.parentElement,rec=S.dlRec,s=+b.dataset.del;let start;
+    b.onclick=()=>deleteDialog(rec,s,b);
+    row.addEventListener('touchstart',e=>{start=e.touches[0]},{passive:true});
+    row.addEventListener('touchend',e=>{if(!start)return;const end=e.changedTouches[0],dx=end.clientX-start.clientX,dy=end.clientY-start.clientY;start=null;if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy)){row.classList.add('show-delete');b.focus()}},{passive:true});
   });
 }
 
@@ -1060,13 +1105,13 @@ function showTab(name,focus){
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
   for(const p of ['tasmii','quran','downloads','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
-  if(name==='downloads')renderDownloads();
+  if(name==='downloads'&&!$('#h-downloads'))renderDownloads().then(()=>{if(focus)focusDownloads('#h-downloads')});
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
   syncTabsA11y();
 }
 function syncTabsA11y(){
   const n=$('#tabs');if(!n)return;
-  const inner=S.about||(S.tab==='downloads'&&(S.dlRec||S.dlPlay));
+  const inner=S.about;
   if(inner){n.setAttribute('aria-hidden','true');n.setAttribute('inert','')}
   else{n.removeAttribute('aria-hidden');n.removeAttribute('inert')}
 }
@@ -1078,8 +1123,8 @@ window.__goBack=function(){
       const c=$('#sumClose')||$('#tsClose');if(c){c.click();return true}
       return false;
     }
-    if(S.tab==='downloads'&&S.dlPlay){qStop();S.dlPlay=null;renderDownloads().then(()=>{const h=$('#dlRecH');h&&h.focus()});return true}
-    if(S.tab==='downloads'&&S.dlRec){S.dlRec=null;renderDownloads().then(()=>{const h=$('#h-downloads');h&&h.focus()});return true}
+    if(S.tab==='downloads'&&$('#dlConfirm')?.open){$('#dlKeep').click();return true}
+    if(S.tab==='downloads'&&backDownloads())return true;
     if(S.tab!=='tasmii')return true; // each tab is standalone: back never switches tabs
   }catch(e){}
   return false;
@@ -1096,6 +1141,7 @@ if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{if(S.tab==='setti
 
 (async function init(){
   applyLang();
+  if(window.ResizeObserver)new ResizeObserver(()=>document.documentElement.style.setProperty('--tabs-height',$('#tabs').offsetHeight+'px')).observe($('#tabs'));
   await loadQuran();await loadCoachIndex();
   if(settings.coach!=='off'&&settings.coach!=='device'&&!coachVoices.find(v=>v.id===settings.coach))settings.coach='device';
   renderAll();showTab('tasmii',false);

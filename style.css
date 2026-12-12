@@ -90,3 +90,33 @@ input[type=range]{accent-color:var(--pri);min-height:48px}
 .dl-big{font-size:88px}.dl-grid{max-height:150px}.dl-vol{margin:4px 0 6px}.dl-vol label{display:block;font-size:18px}
 
 .top.nb h1{display:none}.top.nb{padding-bottom:0}
+[hidden]{display:none!important}
+body{padding-bottom:calc(var(--tabs-height,76px) + 12px)}
+.tabs button{min-width:0;padding-inline:2px;font-size:clamp(11px,3.6vw,17px);overflow-wrap:anywhere;white-space:normal}
+.player-bar{position:sticky;bottom:calc(var(--tabs-height,64px) + 2px);z-index:5;background:var(--bg);padding:6px 0;border-top:2px solid var(--bd)}
+.player-bar .dl-ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:4px}
+.player-bar .dl-ctl button,.player-bar .dl-ctl #dlPlay{width:100%;min-width:0;min-height:50px;max-width:none;font-size:clamp(14px,4.4vw,21px);padding:4px;white-space:normal;line-height:1.25;overflow-wrap:anywhere}
+.player-bar .dl-ctl .surah-nav{font-size:clamp(13px,3.6vw,17px);border-radius:10px}
+.player-bar input[type=range]{width:100%;min-height:40px;margin:0;display:block}
+.player-bar label{font-size:16px}
+.jump-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+.jump-row select,.jump-row button{width:auto;min-width:55px;min-height:44px;padding:4px 8px}
+#qList{max-height:45vh;overflow:auto;scroll-padding-block:12%;text-align:center}
+.download-row{display:flex;align-items:stretch;gap:6px;touch-action:pan-y}
+.download-row button[data-s]{flex:1}.download-row .download-delete{width:auto;flex:none}
+.download-row.show-delete .download-delete{outline:3px solid var(--focus);outline-offset:2px}
+#dlConfirm{max-width:calc(100vw - 32px);background:var(--card);color:var(--fg);border:2px solid var(--bd);border-radius:12px}
+#dlConfirm::backdrop{background:#0007}
+.download-back{display:flex;justify-content:flex-start;margin:0 0 9px}
+.download-back button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding-inline:12px}
+.back-glyph{display:inline-block;font-size:24px;line-height:1}
+[dir=rtl] .back-glyph{transform:scaleX(-1)}
+@media(max-width:340px),(max-height:650px){.player-bar{position:relative;bottom:auto}}
+@media(max-width:340px){
+ .player-bar .dl-ctl{grid-template-columns:repeat(6,minmax(0,1fr));row-gap:6px}
+ .player-bar .dl-ctl .surah-nav{grid-column:span 3}
+ .player-bar .dl-ctl .verse-nav,.player-bar .dl-ctl .play-toggle{grid-column:span 2}
+ .player-bar .dl-ctl button{overflow-wrap:normal}
+ .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tabs button{min-height:44px;overflow-wrap:normal;line-height:1.2}
+}
