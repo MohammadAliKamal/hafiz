@@ -14,7 +14,7 @@ await page.evaluateOnNewDocument(()=>{
  window.opens=0;window.stops=0;navigator.mediaDevices.getUserMedia=async()=>{window.opens++;window.fakeCapture=true;return {getTracks:()=>[{stop(){window.stops++;window.fakeCapture=false}}]}};
  window.feed=(seconds,level)=>{const d=new Float32Array(1600).fill(level);for(let i=0;i<seconds*10;i++) proc?.onaudioprocess({inputBuffer:{getChannelData:()=>d}})};
 });
-await page.setDefaultTimeout(5000);await page.goto('http://localhost:8911');await page.waitForFunction(()=>window.__hafiz);
+await page.setDefaultTimeout(5000);await page.goto('http://localhost:8911');await page.waitForFunction(()=>window.__hafiz);await page.click('#tab-tasmii');
 const select=(id,v)=>page.select('#'+id,v);
 await select('tMode','p');await select('tPage','604');assert.deepEqual(await page.$$eval('#tCount option',a=>a.map(x=>x.value)),['1']);
 assert.equal(await page.evaluate(()=>__hafiz.rangeFor().length),15);if(process.env.SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,'hafiz-full-practice-range.png')});

@@ -314,7 +314,7 @@ async function capture({silence=settings.silence,maxSec=45,waitSec=10,minVoice=0
 }
 
 /* ---------- state ---------- */
-const S={open:{},tab:'tasmii',paused:false,waiters:[],run:null,q:null};
+const S={open:{},tab:'quran',paused:false,waiters:[],run:null,q:null};
 function stateOf(text){
   const m=[['st_listen_reciter','reciter'],['st_your_turn','turn'],['st_recording','turn'],['st_judging','judging'],['st_correct','ok'],['st_wrong','bad'],['st_slow','slow'],['st_retest','turn'],['st_nohear','bad'],['st_paused','paused'],['st_paused_v','paused'],['st_next','ok']];
   for(const [k,v] of m){for(const l of ['ar','en']){if(text.startsWith(T[l][k]))return v}}
@@ -1225,7 +1225,7 @@ if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{if(S.tab==='setti
   if(window.ResizeObserver)new ResizeObserver(()=>document.documentElement.style.setProperty('--tabs-height',$('#tabs').offsetHeight+'px')).observe($('#tabs'));
   await loadQuran();await loadCoachIndex();
   if(settings.coach!=='off'&&settings.coach!=='device'&&!coachVoices.find(v=>v.id===settings.coach))settings.coach='device';
-  renderAll();showTab('tasmii',false);
+  renderAll();showTab('quran',false);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   if(localStorage.getItem('hafiz.model')==='1')ensureModel().catch(()=>{}); // warm up when already downloaded
   window.__hafiz={rangeFor,settings,judge,transcribe,capture,ensureModel,get modelState(){return modelState},startSession,Q:()=>Q};
