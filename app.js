@@ -1,4 +1,4 @@
-import {T,RECITERS,DIGITS} from './i18n.js';
+import {T,reciterName,compareReciters,sortedReciters,DIGITS} from './i18n.js';
 import {judge,matchCommand,norm,buildSegRef,makeChunker,pageIndex,selectedRange,nextVerse,examSpool,examReport} from './judge.js';
 
 export const VERSION=1;
@@ -294,7 +294,7 @@ function recordFail(s,a,words){
 const dueList=()=>Object.entries(stats.verses).filter(([k,v])=>v.due&&v.due<=Date.now()).map(([k])=>k.split(':').map(Number)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
 
 function surahOptions(sel){return Q.map(s=>`<option value="${s.n}"${s.n===sel?' selected':''}>${num(s.n)}. ${esc(lang()==='ar'?s.ar:s.en)}</option>`).join('')}
-function reciterOptions(sel){return RECITERS.map(r=>`<option value="${r[0]}"${r[0]===sel?' selected':''}>${esc(lang()==='ar'?r[1]:r[2])}</option>`).join('')}
+function reciterOptions(sel){return sortedReciters(lang()).map(r=>`<option value="${r[0]}"${r[0]===sel?' selected':''}>${esc(lang()==='ar'?r[1]:r[2])}</option>`).join('')}
 function verseOptions(s,sel){let h='';for(let i=1;i<=Q[s-1].a.length;i++)h+=`<option value="${i}"${i===sel?' selected':''}>${num(i)}</option>`;return h}
 const LEN_V=[5,10,15,20];
 function verseLenOptions(sel){
@@ -924,8 +924,8 @@ function deleteDialog(rec,s,origin){
 async function renderDownloads(){
   const P=$('#panel-downloads'),epoch=++dlEpoch;if(!P)return;
   let list=[];try{list=await downloadedList()}catch(e){}if(epoch!==dlEpoch)return;dlList=list;
-  const rn=id=>{const r=RECITERS.find(x=>x[0]===id);return r?(lang()==='ar'?r[1]:r[2]):id};
-  const recs=[...new Set(list.map(x=>x.rec))],saved=playPos.downloads;
+  const rn=id=>reciterName(id,lang());
+  const recs=[...new Set(list.map(x=>x.rec))].sort((a,b)=>compareReciters(a,b,lang())),saved=playPos.downloads;
   if(!recs.includes(S.dlRec)){S.dlRec=null;S.dlPlay=null}
   if(S.dlPlay&&!list.some(x=>x.rec===S.dlRec&&x.s===S.dlPlay))S.dlPlay=null;
   if(S.dlPlay&&S.dlRec){
@@ -1105,7 +1105,7 @@ function showTab(name,focus){
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
   for(const p of ['tasmii','quran','downloads','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
-  if(name==='downloads'&&!$('#h-downloads'))renderDownloads().then(()=>{if(focus)focusDownloads('#h-downloads')});
+  if(name==='downloads')renderDownloads().then(()=>{if(focus)focusDownloads('#h-downloads')});
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
   syncTabsA11y();
 }

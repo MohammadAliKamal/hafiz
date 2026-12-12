@@ -8,7 +8,10 @@ recitations served from everyayah.com:
     https://everyayah.com/data/<reciter-set>/<surah><ayah>.mp3
 
 The reciter sets used are listed in `i18n.js` (`RECITERS`). No recitation
-audio is bundled in the app itself.
+audio is bundled in the app itself. Additions use complete published
+ayah-by-ayah indexes for all 6,236 verses. Alternate bitrates of the
+same recording are not separate choices. The catalog follows the app
+text's Hafs verse numbering; translation and Warsh sets are not used.
 
 ### License evidence
 

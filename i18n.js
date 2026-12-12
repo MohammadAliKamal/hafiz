@@ -105,5 +105,46 @@ export const RECITERS=[
  ['Abu_Bakr_Ash-Shaatree_128kbps','أبو بكر الشاطري','Abu Bakr Ash-Shaatree'],
  ['Hudhaify_128kbps','الحذيفي','Al-Hudhaify'],
  ['Ghamadi_40kbps','الغامدي','Al-Ghamadi'],
+ ["Abdul_Basit_Mujawwad_128kbps","عبد الباسط (مجوّد)","Abdul Basit (Mujawwad)"],
+ ["Abdullaah_3awwaad_Al-Juhaynee_128kbps","عبد الله عواد الجهني","Abdullah Awwad Al-Juhany"],
+ ["Abdullah_Basfar_192kbps","عبد الله بصفر","Abdullah Basfar"],
+ ["Abdullah_Matroud_128kbps","عبد الله المطرود","Abdullah Al-Matroud"],
+ ["ahmed_ibn_ali_al_ajamy_128kbps","أحمد بن علي العجمي","Ahmad ibn Ali Al-Ajmi"],
+ ["Ahmed_Neana_128kbps","أحمد نعينع","Ahmad Na'ina"],
+ ["Akram_AlAlaqimy_128kbps","أكرم العلاقمي","Akram Al-Alaqimy"],
+ ["Ali_Hajjaj_AlSuesy_128kbps","علي حجاج السويسي","Ali Hajjaj Al-Suesy"],
+ ["Ali_Jaber_64kbps","علي جابر","Ali Jaber"],
+ ["Ayman_Sowaid_64kbps","أيمن سويد","Ayman Suwayd"],
+ ["aziz_alili_128kbps","عزيز عليلي","Aziz Alili"],
+ ["Fares_Abbad_64kbps","فارس عباد","Fares Abbad"],
+ ["Hani_Rifai_192kbps","هاني الرفاعي","Hani Al-Rifai"],
+ ["Husary_128kbps_Mujawwad","الحصري (مجوّد)","Al-Husary (Mujawwad)"],
+ ["Ibrahim_Akhdar_32kbps","إبراهيم الأخضر","Ibrahim Al-Akhdar"],
+ ["Karim_Mansoori_40kbps","كريم منصوري","Karim Mansoori"],
+ ["Khaalid_Abdullaah_al-Qahtaanee_192kbps","خالد عبد الله القحطاني","Khalid Abdullah Al-Qahtani"],
+ ["khalefa_al_tunaiji_64kbps","خليفة الطنيجي","Khalifa Al-Tunaiji"],
+ ["MaherAlMuaiqly128kbps","ماهر المعيقلي","Maher Al-Muaiqly"],
+ ["mahmoud_ali_al_banna_32kbps","محمود علي البنا","Mahmoud Ali Al-Banna"],
+ ["Minshawy_Teacher_128kbps","المنشاوي (معلّم)","Al-Minshawi (Teacher)"],
+ ["Mohammad_al_Tablaway_128kbps","محمد محمود الطبلاوي (مرتل)","Muhammad Mahmoud Al-Tablawi (Murattal)"],
+ ["Muhammad_AbdulKareem_128kbps","محمد عبد الكريم","Muhammad Abdul Karim"],
+ ["Muhammad_Ayyoub_128kbps","محمد أيوب","Muhammad Ayyub"],
+ ["Muhammad_Jibreel_128kbps","محمد جبريل","Muhammad Jibreel"],
+ ["Muhsin_Al_Qasim_192kbps","محسن القاسم","Muhsin Al-Qasim"],
+ ["Nasser_Alqatami_128kbps","ناصر القطامي","Nasser Al-Qatami"],
+ ["Parhizgar_48kbps","شهريار پرهيزگار","Shahriar Parhizgar"],
+ ["Sahl_Yassin_128kbps","سهل ياسين","Sahl Yassin"],
+ ["Salaah_AbdulRahman_Bukhatir_128kbps","صلاح بو خاطر","Salah Bukhatir"],
+ ["Salah_Al_Budair_128kbps","صلاح البدير","Salah Al-Budair"],
+ ["Yaser_Salamah_128kbps","ياسر سلامة","Yaser Salamah"],
+ ["Yasser_Ad-Dussary_128kbps","ياسر الدوسري","Yasser Al-Dosari"],
 ];
+const reciterById=new Map(RECITERS.map(r=>[r[0],r]));
+const reciterCollators={ar:new Intl.Collator('ar',{usage:'sort',sensitivity:'base'}),en:new Intl.Collator('en',{usage:'sort',sensitivity:'base'})};
+export const reciterName=(id,locale)=>reciterById.get(id)?.[locale==='ar'?1:2]??id;
+export function compareReciters(a,b,locale){
+ const collator=reciterCollators[locale]||reciterCollators.ar;
+ return collator.compare(reciterName(a,locale),reciterName(b,locale)) || (a<b?-1:a>b?1:0);
+}
+export function sortedReciters(locale){return [...RECITERS].sort((a,b)=>compareReciters(a[0],b[0],locale))}
 export const DIGITS=s=>String(s).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
