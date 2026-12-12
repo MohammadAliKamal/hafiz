@@ -1,6 +1,7 @@
 import {T,reciterName,compareReciters,sortedReciters,DIGITS} from './i18n.js';
 import {audioFor,timingFor,timingBackup,verseRanges} from './data/listen-timing.js';
 import {durationTimeline,locateSurahTime} from './data/playback-timeline.js';
+import {bundledAyahDurations} from './data/ayah-durations.js';
 import {judge,matchCommand,norm,buildSegRef,makeChunker,pageIndex,selectedRange,nextVerse,examSpool,examReport} from './judge.js';
 
 export const VERSION=1;
@@ -792,7 +793,7 @@ function renderQuran(){
   <h3>${t('q_verses')}</h3>
   <ol class="verses" id="qList" ${d==='audio'?'hidden':''} lang="ar" dir="rtl">${Q[s-1].a.map((v,i)=>`<li><button data-v="${i+1}" aria-label="${t('verse')} ${num(i+1)}: ${esc(v)}"${d==='text'?' disabled':''}><span class="num" aria-hidden="true">${num(i+1)}</span> ${esc(v)}</button></li>`).join('')}</ol>${d==='text'?'':playerBar('quran',s)}`;
   $('#qSurah').onchange=e=>{qStop();settings.qSurah=+e.target.value;saveSettings();renderQuran()};
-  $('#qRec').onchange=e=>{qStop();settings.reciter=e.target.value;saveSettings();renderQuran()};
+  $('#qRec').onchange=e=>switchQuranReciter(e.target.value);
   $('#qDisp').onchange=e=>{settings.display=e.target.value;saveSettings();if(e.target.value==='text')qStop();renderQuran()};
   $('#qSpeed').onchange=e=>{settings.speed=+e.target.value;saveSettings();if(pending){A.playbackRate=settings.speed;A.defaultPlaybackRate=settings.speed}};
   $('#qRep').onchange=e=>{settings.repeat=+e.target.value;saveSettings()};
@@ -820,15 +821,38 @@ const prefix=mode=>mode==='downloads'?'dl':'q';
 let timelineRequest=null;
 const timelineKey=(mode,rec,s)=>`${mode}:${rec}:${s}`;
 function invalidateTimeline(){timelineRequest?.controller.abort();timelineRequest=null}
-function getDuration(src,signal){return new Promise((resolve,reject)=>{
-  if(signal.aborted){reject(Error('cancelled'));return}
-  const probe=new Audio();probe.preload='metadata';
-  let timer;const done=(value)=>{clearTimeout(timer);signal.removeEventListener('abort',abort);
-    probe.onloadedmetadata=probe.onerror=null;probe.removeAttribute('src');probe.load();
-    if(Number.isFinite(value)&&value>0)resolve(value);else reject(Error('No audio duration'))};
-  const abort=()=>done();signal.addEventListener('abort',abort,{once:true});timer=setTimeout(abort,12500);
-  probe.onloadedmetadata=()=>done(probe.duration);probe.onerror=abort;probe.src=src;
-})}
+let mediaDurationId=0;
+const nativeDurationCallbacks=new Map();
+window.__hafizNativeDuration=(id,value)=>nativeDurationCallbacks.get(id)?.(value);
+function nativeDuration(src,signal){
+  const handler=window.webkit?.messageHandlers?.duration;
+  if(!handler||!src.startsWith('https://everyayah.com/data/'))return null;
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(Error('cancelled'));return}
+    const id=++mediaDurationId;
+    const finish=(v)=>{clearTimeout(timer);nativeDurationCallbacks.delete(id);signal.removeEventListener('abort',abort);
+      if(Number.isFinite(v)&&v>0)resolve(v);else reject(Error('No native duration'))};
+    const abort=()=>{try{handler.postMessage({id,cancel:true})}catch(e){}finish(null)};
+    const timer=setTimeout(abort,8000);
+    nativeDurationCallbacks.set(id,finish);signal.addEventListener('abort',abort,{once:true});
+    try{handler.postMessage({id,url:src})}catch(e){abort()}
+  });
+}
+async function getDuration(src,signal){
+  const native=nativeDuration(src,signal);if(native)try{return await native}catch(e){}
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(Error('cancelled'));return}
+    const probe=new Audio();probe.preload='metadata';
+    let timer,finished=false;
+    const done=(value)=>{if(finished)return;finished=true;clearTimeout(timer);signal.removeEventListener('abort',abort);
+      probe.onloadedmetadata=probe.ondurationchange=probe.onerror=null;probe.removeAttribute('src');probe.load();
+      if(Number.isFinite(value)&&value>0)resolve(value);else reject(Error('No audio duration'))};
+    const abort=()=>done();signal.addEventListener('abort',abort,{once:true});timer=setTimeout(abort,10000);
+    const loaded=()=>{if(Number.isFinite(probe.duration)&&probe.duration>0)done(probe.duration)};
+    probe.onloadedmetadata=probe.ondurationchange=loaded;probe.onerror=abort;probe.src=src;probe.load();
+  });
+}
+const partialDurations=new Map();
 async function makeTimeline(mode,rec,s,signal,progress){
   const offline=mode==='downloads';
   if(restored(rec)){
@@ -837,20 +861,35 @@ async function makeTimeline(mode,rec,s,signal,progress){
     finally{m.cleanup()}
   }
   const storageKey=`hafiz.duration-v1.${rec}.${s}`,n=Q[s-1].a.length;
+  const fast=bundledAyahDurations[s]?.[rec];
+  if(fast?.length===n){const ranges=durationTimeline(fast.map(ms=>ms/1000));return {ranges,total:ranges.at(-1)[1]}}
   try{const ds=JSON.parse(localStorage.getItem(storageKey));if(ds?.length===n){const ranges=durationTimeline(ds);return {ranges,total:ranges.at(-1)[1]}}}catch(e){}
-  let i=0,complete=0;const ds=new Array(n);
-  const scan=async()=>{while(i<n&&!signal.aborted){const j=i++,m=await verseMedia(rec,s,j+1,offline);
-    try{ds[j]=await getDuration(m.src,signal)}finally{m.cleanup()}
-    progress(++complete,n);
+  let ds=partialDurations.get(storageKey);
+  if(!ds){if(partialDurations.size>=8)partialDurations.delete(partialDurations.keys().next().value);ds=new Array(n);partialDurations.set(storageKey,ds)}
+  const jobs=Array.from({length:n},(_,j)=>j).filter(j=>!(ds[j]>0));
+  let cursor=0,complete=n-jobs.length;
+  progress(complete,n);
+  const scan=async()=>{while(cursor<jobs.length&&!signal.aborted){
+    const j=jobs[cursor++];
+    for(let attempt=0;attempt<3&&!signal.aborted;attempt++){
+      let m;
+      try{m=await verseMedia(rec,s,j+1,offline);if(signal.aborted)break;
+        const d=await getDuration(m.src,signal);if(signal.aborted)break;
+        if(!(ds[j]>0))ds[j]=d;complete++;progress(complete,n);break;
+      }catch(e){if(attempt<2&&!signal.aborted)await sleep(250*(attempt+1))}
+      finally{m?.cleanup()}
+    }
   }};
-  await Promise.all([scan(),scan()]);if(signal.aborted||complete!==n)throw Error('Incomplete timeline');
+  await Promise.all(Array.from({length:offline?3:4},scan));
+  if(signal.aborted||complete!==n)throw Error('Incomplete timeline');
+  partialDurations.delete(storageKey);
   try{localStorage.setItem(storageKey,JSON.stringify(ds))}catch(e){}
   const ranges=durationTimeline(ds);return {ranges,total:ranges.at(-1)[1]};
 }
-function ensureTimeline(mode){
+function ensureTimeline(mode,retry=false){
   if(!settings.showSeek||S.tab!==mode||!$('#'+prefix(mode)+'Seek'))return;
   const [rec,s]=target(mode);if(!rec||!s)return;
-  const key=timelineKey(mode,rec,s);if(timelineRequest?.key===key)return;
+  const key=timelineKey(mode,rec,s);if(timelineRequest?.key===key&&!retry)return;
   invalidateTimeline();const state={key,controller:new AbortController(),timeline:null,status:'loading',done:0,n:Q[s-1].a.length};timelineRequest=state;
   makeTimeline(mode,rec,s,state.controller.signal,(done,n)=>{state.done=done;state.n=n;if(timelineRequest===state)updateSeek(mode)})
     .then(t=>{if(timelineRequest!==state)return;state.timeline=t;state.status='ready';updateSeek(mode)})
@@ -862,7 +901,7 @@ compact.addEventListener?.('change',()=>document.querySelectorAll('.player-bar .
 function playerBar(mode,s){const p=prefix(mode);return `<section class="player-bar" aria-label="${t('play_controls')}">
   <div class="jump-row"><label for="${p}Jump">${t('play_jump')}</label><select id="${p}Jump">${verseOptions(s,1)}</select><button id="${p}Go">${t('play_go')}</button></div>
   <div id="${p}SeekWrap"${settings.showSeek?'':' hidden'}><label for="${p}Seek">${t('play_seek')}</label><input id="${p}Seek" type="range" min="0" max="1" step="1" value="0" aria-describedby="${p}SeekStatus" disabled>
-  <span id="${p}SeekStatus" class="small"></span></div>
+  <span id="${p}SeekStatus" class="small"></span><button type="button" id="${p}SeekRetry" hidden>${t('play_seek_retry')}</button></div>
   <div class="dl-ctl" dir="ltr">${controls.map(([id,key,cls,alt])=>`<button id="${p}${id}" class="${cls}"${alt?` aria-label="${t(alt)}"`:''}>${t(key)}</button>`).join('')}</div>
   <div id="${p}VolWrap"${settings.showVolume?'':' hidden'}><label for="${p}Vol">${t('s_rvol')}</label><input id="${p}Vol" type="range" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div>
   </section>`}
@@ -871,6 +910,7 @@ function updateSeek(mode){const p=prefix(mode),x=$('#'+p+'Seek');if(!x)return;
   const time=job?.timeline,st=$('#'+p+'SeekStatus');
   const msg=job?.status==='error'?t('play_seek_unavailable'):time?'':job?.done?t('play_seek_progress',num(job.done),num(job.n)):t('play_seek_loading');
   if(st.textContent!==msg)st.textContent=msg;
+  $('#'+p+'SeekRetry').hidden=job?.status!=='error';
   x.disabled=!settings.showSeek||!time;if(!time){x.removeAttribute('aria-valuetext');return}
   const run=matching(mode),pos=position(mode),i=run?.i??pos.i;
   const sec=Math.min(time.total,(time.ranges[i]?.[0]||0)+(run?.media&&pending?.ready?mediaPosition():pos.sec||0));
@@ -908,6 +948,7 @@ function wirePlayer(mode){const p=prefix(mode),get=id=>$('#'+p+id),play=get('Pla
   get('Next').onclick=()=>qJumpTo(1,mode);get('Prev').onclick=()=>qJumpTo(-1,mode);
   get('NextSurah').onclick=e=>jumpSurah(mode,1,e.currentTarget.id);get('PrevSurah').onclick=e=>jumpSurah(mode,-1,e.currentTarget.id);
   const jump=get('Jump');jump.onchange=()=>{jump.dataset.chosen='1'};get('Go').onclick=()=>{const i=+jump.value-1;delete jump.dataset.chosen;qPlay(mode,i)};
+  get('SeekRetry').onclick=()=>{ensureTimeline(mode,true);updateSeek(mode);get('Play').focus({preventScroll:true})};
   get('Seek').oninput=e=>{e.target.dataset.adjusting='yes';updateSeek(mode)};
   get('Seek').onchange=e=>{delete e.target.dataset.adjusting;seekWhole(mode,+e.target.value)};
   get('Seek').onblur=e=>{delete e.target.dataset.adjusting;updateSeek(mode)};
@@ -958,6 +999,17 @@ async function qPlay(mode,start,offset=0){const [rec,s]=target(mode);if(!rec||!s
     run.s=next;run.i=0;run.sec=0;remember(mode,rec,next,0,0);await setPlaybackSurah(mode,next);
     if(!run.ended){if(document.activeElement===document.body)playerFocus(mode,id);announce(sName(next))}
   }}catch(e){if(qrun===run){qStop();announce(t(mode==='downloads'?'play_missing':'play_error'),true)}}
+}
+function switchQuranReciter(rec){
+  if(!rec||rec===settings.reciter)return;
+  const run=matching('quran'),previous=position('quran'),s=settings.qSurah,i=run?.i??previous.i;
+  const wasPlaying=!!run&&!run.paused,hadBookmark=!!run||playPos.quran?.rec===settings.reciter&&playPos.quran?.s===s;
+  const fromPicker=document.activeElement?.id==='qRec';
+  invalidateTimeline();qStop();settings.reciter=rec;saveSettings();
+  // Relative seconds vary by reader. Start the same ayah at its beginning in the new recording.
+  if(hadBookmark)remember('quran',rec,s,i,0);
+  renderQuran();if(fromPicker)$('#qRec')?.focus({preventScroll:true});
+  if(wasPlaying)qPlay('quran',i);
 }
 function qJumpTo(d,mode=qrun?.mode||'quran'){const [,s]=target(mode);if(!s)return;qPlay(mode,Math.max(0,Math.min(Q[s-1].a.length-1,(matching(mode)?.i??position(mode).i)+d)))}
 for(const ev of ['playing','timeupdate','loadedmetadata','seeked'])A.addEventListener(ev,()=>{if(!qrun?.media||!pending)return;updateSeek(qrun.mode);const now=Date.now();if(ev==='seeked'||ev==='timeupdate'&&now-qrun.lastAt>=1000){qrun.lastAt=now;checkpointPlayback()}});

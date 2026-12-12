@@ -22,6 +22,7 @@ struct WebView: UIViewRepresentable {
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(context.coordinator, name: "route")
         cfg.userContentController.add(context.coordinator, name: "tts")
+        cfg.userContentController.add(context.coordinator, name: "duration")
         let wv = A11yWebView(frame: .zero, configuration: cfg)
         wv.uiDelegate = context.coordinator
         wv.navigationDelegate = context.coordinator
@@ -64,7 +65,33 @@ struct WebView: UIViewRepresentable {
             return vs.max(by: { score($0) < score($1) }) ?? AVSpeechSynthesisVoice(language: "ar-SA")
         }
 
+        private var durationAssets: [Int: AVURLAsset] = [:]
+
+        private func durations(_ message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "localhost",
+                  let d = message.body as? [String: Any], let id = d["id"] as? Int, id > 0 else { return }
+            if d["cancel"] as? Bool == true {
+                durationAssets.removeValue(forKey: id)?.cancelLoading()
+                return
+            }
+            guard durationAssets.count < 6, durationAssets[id] == nil,
+                  let raw = d["url"] as? String, let url = URL(string: raw),
+                  url.scheme == "https", url.host == "everyayah.com", url.port == nil,
+                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+                  url.path.range(of: #"^/data/[A-Za-z0-9_.-]+/[0-9]{6}\.mp3$"#, options: .regularExpression) != nil else { return }
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            durationAssets[id] = asset
+            Task { @MainActor [weak self] in
+                let seconds = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) }
+                guard let self = self, self.durationAssets[id] === asset else { return }
+                self.durationAssets.removeValue(forKey: id)
+                let value = seconds.flatMap { $0.isFinite && $0 > 0 ? String($0) : nil } ?? "null"
+                self.webView?.evaluateJavaScript("window.__hafizNativeDuration?.(\(id),\(value))") { _, _ in }
+            }
+        }
+
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            if m.name == "duration" { durations(m); return }
             if m.name == "tts", let d = m.body as? [String: Any] {
                 let cmd = d["cmd"] as? String ?? ""
                 if cmd == "stop" {
