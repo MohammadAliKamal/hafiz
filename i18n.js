@@ -43,7 +43,7 @@ ar:{
  about_app:['حافظ تطبيق مجاني يساعدك على حفظ القرآن الكريم بالتسميع. يسمعك القارئ الآية، ثم تعيدها أنت بصوتك، ويحكم التطبيق على قراءتك.','يعمل بدون حساب وبدون مفاتيح. الحكم على قراءتك يتم داخل جهازك، وصوتك لا يُرسل لأي جهة. بعد تحميل المحرك مرة واحدة يعمل التسميع بدون إنترنت.','صُمم ليكون سهلاً مع قارئ الشاشة، وفي نفس الوقت واضحاً للمبصرين بألوان وأزرار كبيرة.'],
  about_priv_h:'الخصوصية',about_priv:'تسجيلك الصوتي يُعالج على جهازك فقط ولا يُرسل لأي جهة، ولا يوجد حساب ولا إعلانات ولا تتبع. الإنترنت يُستخدم فقط لتنزيل صوت القارئ ونموذج فهم الكلام مرة واحدة.',about_priv_link:'سياسة الخصوصية',about_dev_h:'المطوّر',about_dev_name:'محمد علي كمال',about_dev_label:'تطوير',
  about_contact_h:'للتواصل',about_email:'البريد الإلكتروني',about_github:'حساب جيت هاب',about_telegram:'حساب تيليجرام',
- about_src_h:'مصدر صوت التلاوة',about_src:'صوت التلاوة في التطبيق من موقع everyayah.com، ويُستخدم بموجب ترخيص Creative Commons BY-NC 2.5. حقوق التسجيلات تعود لقرّائها وناشريها.',about_src_link:'موقع everyayah.com',about_src_license:'رخصة Creative Commons BY-NC 2.5',
+ about_src_h:'مصدر صوت التلاوة',about_src:'تلاوات موقع everyayah.com تُستخدم بموجب ترخيص Creative Commons BY-NC 2.5. حقوق التسجيلات تعود لقرّائها وناشريها.',about_src_link:'موقع everyayah.com',about_src_license:'رخصة Creative Commons BY-NC 2.5',
  err_model:'تعذر تحميل محرك التسميع. تأكد من الإنترنت وعيد المحاولة',err_generic:'صار خطأ، عيد المحاولة',
 },
 en:{
@@ -90,7 +90,7 @@ en:{
  about_app:['Hafiz is a free app that helps you memorize the Quran by recitation. The reciter plays a verse, you repeat it in your own voice, and the app judges your reading.','It needs no account and no keys. Your reading is judged on your device and your voice is never sent anywhere. After the engine is downloaded once, recitation practice works offline.','It is built to work well with a screen reader, and to stay clear for sighted users with colors and large buttons.'],
  about_priv_h:'Privacy',about_priv:'Your voice recording is processed on your device only and is never sent anywhere. There is no account, no ads and no tracking. The internet is used only to download the reciter audio and the speech model once.',about_priv_link:'Privacy policy',about_dev_h:'Developer',about_dev_name:'Mohammad Ali Kamal',about_dev_label:'Developed by',
  about_contact_h:'Contact',about_email:'Email',about_github:'GitHub profile',about_telegram:'Telegram profile',
- about_src_h:'Recitation audio source',about_src:'The recitation audio in this app comes from everyayah.com and is used under the Creative Commons BY-NC 2.5 license. The recordings remain the property of their reciters and publishers.',about_src_link:'everyayah.com website',about_src_license:'Creative Commons BY-NC 2.5 license',
+ about_src_h:'Recitation audio source',about_src:'EveryAyah recordings are used under the Creative Commons BY-NC 2.5 license. The recordings remain the property of their reciters and publishers.',about_src_link:'everyayah.com website',about_src_license:'Creative Commons BY-NC 2.5 license',
  err_model:'Could not load the recitation engine. Check the internet and try again',err_generic:'Something went wrong, try again',
 }};
 export const RECITERS=[
@@ -138,6 +138,10 @@ export const RECITERS=[
  ["Salah_Al_Budair_128kbps","صلاح البدير","Salah Al-Budair"],
  ["Yaser_Salamah_128kbps","ياسر سلامة","Yaser Salamah"],
  ["Yasser_Ad-Dussary_128kbps","ياسر الدوسري","Yasser Al-Dosari"],
+ ["l2q-mohammed-ayyub","محمد أيوب (تسجيل مُرمَّم)","Mohammed Ayyub (Restored)"],
+ ["l2q-abdullah-al-juhany","عبدالله عواد الجهني (تسجيل مُرمَّم)","Abdullah Al Juhany (Restored)"],
+ ["l2q-mahmoud-ali-al-banna","محمود علي البنا (تسجيل مُرمَّم)","Mahmoud Ali Al Banna (Restored)"],
+ ["l2q-wadie-al-yamani","وديع اليمني (تسجيل مُرمَّم)","Wadie Al Yamani (Restored)"],
 ];
 const reciterById=new Map(RECITERS.map(r=>[r[0],r]));
 const reciterCollators={ar:new Intl.Collator('ar',{usage:'sort',sensitivity:'base'}),en:new Intl.Collator('en',{usage:'sort',sensitivity:'base'})};

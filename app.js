@@ -1,4 +1,5 @@
 import {T,reciterName,compareReciters,sortedReciters,DIGITS} from './i18n.js';
+import {audioFor,timingFor,timingBackup,verseRanges} from './data/listen-timing.js';
 import {judge,matchCommand,norm,buildSegRef,makeChunker,pageIndex,selectedRange,nextVerse,examSpool,examReport} from './judge.js';
 
 export const VERSION=1;
@@ -33,11 +34,39 @@ async function loadQuran(){if(!Q){Q=await (await fetch('data/quran.json')).json(
 const sName=s=>lang()==='ar'?Q[s-1].ar:Q[s-1].en;
 const audioUrl=(rec,s,a)=>`https://everyayah.com/data/${rec}/${pad3(s)}${pad3(a)}.mp3`;
 const AUDIO_CACHE='hafiz-audio';
-let blobUrl=null;
-async function srcFor(url){
-  try{const c=await caches.open(AUDIO_CACHE);const r=await c.match(url);
-    if(r){const b=await r.blob();if(blobUrl)URL.revokeObjectURL(blobUrl);blobUrl=URL.createObjectURL(new Blob([b],{type:'audio/mpeg'}));return blobUrl}}catch(e){}
-  return url;
+const L2Q_CACHE='hafiz-listen2quran-v1';
+const restored=id=>id?.startsWith('l2q-');
+const l2qUrl=(id,s)=>audioFor(id.slice(4),s);
+const l2qTiming=(id,s)=>timingFor(id.slice(4),s);
+let lastTiming=null,lastRestoredAudio=null;
+async function timedRanges(id,s,offline){
+  const n=Q[s-1].a.length,key=l2qTiming(id,s),c=await caches.open(L2Q_CACHE);
+  const cached=await c.match(key);
+  if(cached){if(lastTiming?.key===key)return lastTiming.ranges;const ranges=verseRanges(await cached.json(),s,n);lastTiming={key,ranges};return ranges}
+  if(offline)throw Error('missing offline timing');
+  if(lastTiming?.key===key)return lastTiming.ranges;
+  for(const url of [key,timingBackup(id.slice(4),s)]){
+    try{const r=await fetch(url);if(!r.ok)continue;const ranges=verseRanges(await r.json(),s,n);lastTiming={key,ranges};return ranges}catch(e){}
+  }
+  throw Error('unavailable verse timing');
+}
+async function verseMedia(id,s,a,offline=false){
+  if(!restored(id)){
+    const url=audioUrl(id,s,a);const local=await cachedAudio(url);
+    if(!local&&offline)throw Error('missing offline audio');
+    return {src:local||url,cleanup:()=>{if(local)URL.revokeObjectURL(local)}};
+  }
+  const url=l2qUrl(id,s),c=await caches.open(L2Q_CACHE),r=await c.match(url);
+  if(offline&&!r)throw Error('missing offline surah');
+  const range=(await timedRanges(id,s,offline))[a-1];
+  if(!range)throw Error('missing verse range');
+  if(!r)return {src:url,range,cleanup:()=>{}};
+  if(lastRestoredAudio?.url!==url){
+    const blob=URL.createObjectURL(new Blob([await r.blob()],{type:'audio/mp4'}));
+    if(lastRestoredAudio)URL.revokeObjectURL(lastRestoredAudio.blob);
+    lastRestoredAudio={url,blob};
+  }
+  return {src:lastRestoredAudio.blob,range,cleanup:()=>{}};
 }
 
 /* ---------- live announcements ---------- */
@@ -50,7 +79,7 @@ function announce(text,assertive){
 /* ---------- audio ---------- */
 const A=new Audio();A.preload='auto';A.setAttribute('playsinline','');
 let pending=null,userPaused=false,onInterrupt=null,progAt=0;
-function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;gainIdle();if(pending){const p=pending;pending=null;p.res('aborted')}}
+function stopAudio(){progAt=performance.now();userPaused=true;try{A.pause()}catch(e){}userPaused=false;gainIdle();if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.res('aborted')}}
 const rvolNow=()=>Math.min(1,Math.max(0.1,(+settings.rvol||100)/100));
 let gctx=null,gnode=null;
 // Reciter volume: iOS ignores audio.volume, so a gain node is used, and only when the volume is below 100%.
@@ -68,18 +97,42 @@ function setGain(v){
   }catch(e){}
 }
 function gainIdle(){try{if(gctx&&gctx.state==='running')gctx.suspend()}catch(e){}}
-function playSrc(src,rate=1,vol=1,offset=0){
+function playSrc(src,rate=1,vol=1,offset=0,range=null){
   toSpeaker(true);stopAudio();progAt=performance.now();setGain(vol);
   return new Promise(res=>{
-    const request={res};pending=request;
-    A.onloadedmetadata=offset>0?()=>{if(pending===request&&Number.isFinite(A.duration))try{A.currentTime=Math.min(offset,Math.max(0,A.duration-.1))}catch(e){}}:null;
+    const request={res,range,ready:!range,timer:0};pending=request;
+    const done=(state)=>{if(pending!==request)return;pending=null;clearTimeout(request.timer);
+      if(range){progAt=performance.now();A.pause()}gainIdle();res(state)};
+    request.done=done;
+    const play=()=>{const p=A.play();if(p?.catch)p.catch(()=>done('error'))};
+    A.onloadedmetadata=()=>{
+      if(pending!==request)return;
+      if(range){
+        if(!Number.isFinite(A.duration)||range[1]>A.duration+.1){done('error');return}
+        const to=range[0]+Math.min(Math.max(0,offset),Math.max(0,range[1]-range[0]-.08));
+        try{A.currentTime=to}catch(e){done('error');return}
+        if(!A.seeking){request.ready=true;if(!qrun?.paused)play()}
+      }else if(offset>0&&Number.isFinite(A.duration))try{A.currentTime=Math.min(offset,Math.max(0,A.duration-.1))}catch(e){}
+    };
+    A.onseeked=range?()=>{if(pending!==request||request.ready)return; request.ready=true;if(!qrun?.paused)play()}:null;
     A.src=src;A.defaultPlaybackRate=rate;A.playbackRate=rate;
     A.preservesPitch=true;A.webkitPreservesPitch=true;
-    A.onended=()=>{gainIdle();if(pending===request){pending=null;res('ended')}};
-    A.onerror=()=>{if(pending===request){pending=null;res('error')}};
-    const p=A.play();if(p&&p.catch)p.catch(()=>{if(pending===request){pending=null;res('error')}});
+    A.onended=()=>done('ended');A.onerror=()=>done('error');
+    if(!range)play();
   });
 }
+function watchRange(){
+  const p=pending;if(!p?.range||!p.ready)return;
+  clearTimeout(p.timer);
+  if(A.paused||A.seeking)return;
+  const left=p.range[1]-A.currentTime;
+  if(left<=.02){p.done('ended');return}
+  p.timer=setTimeout(watchRange,Math.min(150,Math.max(12,(left-.01)*1000/A.playbackRate)));
+}
+for(const ev of ['playing','timeupdate','seeked','ratechange','pause','waiting'])A.addEventListener(ev,watchRange);
+const mediaStart=()=>pending?.range?.[0]??0;
+const mediaDuration=()=>pending?.range?pending.range[1]-pending.range[0]:A.duration;
+const mediaPosition=()=>Math.max(0,Math.min(mediaDuration()||0,(A.currentTime||0)-mediaStart()));
 A.addEventListener('pause',()=>{
   if(userPaused||!pending||A.ended||performance.now()-progAt<1000)return; // iOS fires pause events late: ignore ones caused by our own stop/start
   if(A.duration&&A.currentTime>=A.duration-0.08)return;
@@ -483,8 +536,8 @@ async function startSession(queue,selection=scope()){
 
 async function playVerse(run,s,a,rate){
   await gate(run);if(run.ended||run.act)return 'act';
-  const src=await srcFor(audioUrl(settings.reciter,s,a));
-  const r=await playSrc(src,rate>=1?rate*(+settings.speed||1):rate,rvolNow());
+  let r='error',m;
+  try{m=await verseMedia(settings.reciter,s,a);await gate(run);if(run.ended||run.act)return 'act';r=await playSrc(m.src,rate>=1?rate*(+settings.speed||1):rate,rvolNow(),0,m.range)}catch(e){}finally{m?.cleanup()}
   if(run.ended||run.act)return 'act';
   if(r==='aborted'&&S.paused){await gate(run);return playVerse(run,s,a,rate)} // aborted by pause path
   if(r==='error'&&!navigator.onLine){setStatus(t('q_offline'));announce(t('q_offline'),true);await sleep(2000)}
@@ -772,10 +825,10 @@ function playerBar(mode,s){const p=prefix(mode);return `<section class="player-b
   <label for="${p}Vol">${t('s_rvol')}</label><input id="${p}Vol" type="range" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪">
   </section>`}
 function updateSeek(mode){const x=$('#'+prefix(mode)+'Seek');if(!x)return;
-  const ready=matching(mode)?.media&&pending&&Number.isFinite(A.duration)&&A.duration>0;x.disabled=!ready;
+  const dur=mediaDuration(),ready=matching(mode)?.media&&pending?.ready&&Number.isFinite(dur)&&dur>0;x.disabled=!ready;
   if(!ready){x.value=0;x.removeAttribute('aria-valuetext');return}
-  x.max=A.duration;if(!x.matches(':active'))x.value=A.currentTime;
-  x.setAttribute('aria-valuetext',t('play_seconds',num(Math.round(A.currentTime)),num(Math.round(A.duration))));
+  x.max=dur;if(!x.matches(':active'))x.value=mediaPosition();
+  x.setAttribute('aria-valuetext',t('play_seconds',num(Math.round(mediaPosition())),num(Math.round(dur))));
 }
 function playerState(mode){const p=prefix(mode),b=$('#'+p+'Play');if(!b)return;
   const run=matching(mode),[rec,s]=target(mode),i=run?.i??position(mode).i;
@@ -800,18 +853,18 @@ function wirePlayer(mode){const p=prefix(mode),get=id=>$('#'+p+id),play=get('Pla
   get('Next').onclick=()=>qJumpTo(1,mode);get('Prev').onclick=()=>qJumpTo(-1,mode);
   get('NextSurah').onclick=e=>jumpSurah(mode,1,e.currentTarget.id);get('PrevSurah').onclick=e=>jumpSurah(mode,-1,e.currentTarget.id);
   const jump=get('Jump');jump.onchange=()=>{jump.dataset.chosen='1'};get('Go').onclick=()=>{const i=+jump.value-1;delete jump.dataset.chosen;qPlay(mode,i)};
-  get('Seek').oninput=e=>{if(matching(mode)?.media&&pending&&!e.target.disabled)try{A.currentTime=Math.min(+e.target.value,A.duration-.05);checkpointPlayback();updateSeek(mode)}catch(e){}};
+  get('Seek').oninput=e=>{if(matching(mode)?.media&&pending&&!e.target.disabled)try{A.currentTime=mediaStart()+Math.max(0,Math.min(+e.target.value,mediaDuration()-.05));checkpointPlayback();updateSeek(mode)}catch(e){}};
   get('Vol').oninput=e=>{settings.rvol=+e.target.value;saveSettings();if(qrun?.media)setGain(rvolNow());for(const id of ['qVol','dlVol']){const n=$('#'+id);if(n){n.value=settings.rvol;n.setAttribute('aria-valuetext',num(settings.rvol)+'٪')}}};
   playerState(mode);
 }
 function qUi(){playerState('quran');playerState('downloads')}
 const defaultInterrupt=onInterrupt;
-function checkpointPlayback(){if(qrun?.media&&pending)remember(qrun.mode,qrun.rec,qrun.s,qrun.i,A.currentTime||0)}
+function checkpointPlayback(){if(qrun?.media&&pending?.ready)remember(qrun.mode,qrun.rec,qrun.s,qrun.i,mediaPosition())}
 function qStop(){if(qrun){checkpointPlayback();qrun.ended=true;qrun.wake?.()}stopAudio();qrun=null;qUi();if(onInterrupt===qInterrupt)onInterrupt=defaultInterrupt}
 function qInterrupt(){if(qrun&&!qrun.paused)qTogglePause()}
 function qTogglePause(){const run=qrun;if(!run)return;run.paused=!run.paused;progAt=performance.now();
   if(run.paused){checkpointPlayback();userPaused=true;try{A.pause()}finally{userPaused=false}}
-  else{run.wake?.();if(run.media&&pending&&A.paused)A.play().catch(()=>{})}
+  else{run.wake?.();if(run.media&&pending?.ready&&A.paused)A.play().catch(()=>{})}
   qUi();announce(t(run.paused?'q_pause':'q_resume'));
 }
 function qMark(mode,s,i,scroll=true){if(mode==='downloads'){dlMark(i,scroll);return}
@@ -835,11 +888,11 @@ async function qPlay(mode,start){const [rec,s]=target(mode);if(!rec||!s)return;
       qMark(mode,run.s,run.i);remember(mode,rec,run.s,run.i,run.sec||0);qUi();
       for(let r=0;r<settings.repeat;r++){
         await playGate(run);if(run.ended)return;
-        const url=audioUrl(rec,run.s,run.i+1),local=await cachedAudio(url),src=local||(mode==='quran'?url:null);
-        try{await playGate(run);if(run.ended)return;if(!src)throw Error('missing');
-          run.media=true;const result=await playSrc(src,settings.speed,rvolNow(),run.sec||0);run.media=false;
+        const m=await verseMedia(rec,run.s,run.i+1,mode==='downloads');
+        try{await playGate(run);if(run.ended)return;
+          run.media=true;const result=await playSrc(m.src,settings.speed,rvolNow(),run.sec||0,m.range);run.media=false;
           if(run.ended)return;if(result!=='ended')throw Error('playback');run.sec=0;
-        }finally{if(local)URL.revokeObjectURL(local)}
+        }finally{m.cleanup()}
       }run.i++;
     }
     const next=neighbor(mode,rec,run.s,1,mode==='downloads'?await downloadedList():dlList);if(run.ended)return;
@@ -850,11 +903,12 @@ async function qPlay(mode,start){const [rec,s]=target(mode);if(!rec||!s)return;
   }}catch(e){if(qrun===run){qStop();announce(t(mode==='downloads'?'play_missing':'play_error'),true)}}
 }
 function qJumpTo(d,mode=qrun?.mode||'quran'){const [,s]=target(mode);if(!s)return;qPlay(mode,Math.max(0,Math.min(Q[s-1].a.length-1,(matching(mode)?.i??position(mode).i)+d)))}
-for(const ev of ['timeupdate','loadedmetadata','seeked'])A.addEventListener(ev,()=>{if(!qrun?.media||!pending)return;updateSeek(qrun.mode);const now=Date.now();if(ev==='seeked'||ev==='timeupdate'&&now-qrun.lastAt>=1000){qrun.lastAt=now;checkpointPlayback()}});
+for(const ev of ['playing','timeupdate','loadedmetadata','seeked'])A.addEventListener(ev,()=>{if(!qrun?.media||!pending)return;updateSeek(qrun.mode);const now=Date.now();if(ev==='seeked'||ev==='timeupdate'&&now-qrun.lastAt>=1000){qrun.lastAt=now;checkpointPlayback()}});
 window.addEventListener('pagehide',checkpointPlayback);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpointPlayback()});
 function stopSessionAudio(){if(S.run){const r=S.run;r.ended=true;if(r.test){act('end');return}if(r.initializing){endStartingSession(r);return}S.run=null;S.paused=false;S.waiters.splice(0).forEach(f=>f())}}
 async function cachedCount(s){
+  if(restored(settings.reciter)){const c=await caches.open(L2Q_CACHE);return (await c.match(l2qTiming(settings.reciter,s)))&&(await c.match(l2qUrl(settings.reciter,s)))?Q[s-1].a.length:0}
   const c=await caches.open(AUDIO_CACHE);let k=0;
   for(let a=1;a<=Q[s-1].a.length;a++)if(await c.match(audioUrl(settings.reciter,s,a)))k++;
   return k;
@@ -866,6 +920,23 @@ async function updateDlState(){
 async function qDownload(){
   if(qdl)return;
   const s=settings.qSurah,n=Q[s-1].a.length,rec=settings.reciter;qdl={s,rec};
+  if(restored(rec)){
+    const key=l2qTiming(rec,s),url=l2qUrl(rec,s);
+    try{
+      const c=await caches.open(L2Q_CACHE);
+      if(!(await c.match(key))||!(await c.match(url))){
+        const ranges=await timedRanges(rec,s,false);
+        const response=await fetch(url);
+        if(response.status!==200||!/^audio\//.test(response.headers.get('content-type')||''))throw Error('download unavailable');
+        const words=ranges.map(([a,b],i)=>[i+1,1,a*1000,b*1000]);
+        await c.put(url,response);
+        try{await c.put(key,new Response(JSON.stringify({surah:s,words}),{headers:{'Content-Type':'application/json'}}))}catch(e){await c.delete(url);throw e}
+      }
+      announce(t('q_dl_done'));
+    }catch(e){announce(t('play_error'),true)}
+    finally{qdl=null;updateDlState();if(S.tab==='downloads')renderDownloads()}
+    return;
+  }
   const c=await caches.open(AUDIO_CACHE);let done=0,idx=1,lastSaid=-1,fail=0;
   const say=()=>{const st=$('#qDlState');if(st)st.textContent=t('q_dl_prog',num(done),num(n));const p=Math.floor(100*done/n);if(p>=lastSaid+20){lastSaid=p-p%20;announce(t('q_dl_prog',num(done),num(n)))}};
   const worker=async()=>{
@@ -894,6 +965,11 @@ function dlMark(i,scroll=true){
 async function downloadedList(){
   const c=await caches.open(AUDIO_CACHE),ks=await c.keys(),by={};
   for(const r of ks){const m=/\/data\/([^/]+)\/(\d{3})(\d{3})\.mp3$/.exec(r.url);if(!m)continue;const k=m[1]+'|'+(+m[2]);by[k]=(by[k]||0)+1}
+  try{const restoredCache=await caches.open(L2Q_CACHE), urls=new Set((await restoredCache.keys()).map(r=>r.url));
+    for(const url of urls){const m=/^https:\/\/listen2quraan\.pages\.dev\/audio\/([a-z0-9-]+)\/(\d{3})$/.exec(url);if(!m)continue;
+      const rec='l2q-'+m[1],sn=+m[2];if(Q?.[sn-1]&&urls.has(l2qTiming(rec,sn)))by[rec+'|'+sn]=Q[sn-1].a.length;
+    }
+  }catch(e){}
   const out=[];
   for(const k of Object.keys(by)){const [rec,s]=k.split('|'),sn=+s;if(!Q||!Q[sn-1])continue;out.push({rec,s:sn,n:by[k],tot:Q[sn-1].a.length})}
   out.sort((a,b)=>a.s-b.s||a.rec.localeCompare(b.rec));
@@ -914,7 +990,9 @@ function deleteDialog(rec,s,origin){
     if(qdl?.rec===rec&&qdl.s===s){close();announce(t('play_download_busy'),true);return}
     e.currentTarget.disabled=true;
     try{if(qrun?.mode==='downloads'&&qrun.s===s&&qrun.rec===rec)qStop();const c=await caches.open(AUDIO_CACHE);
-      for(let i=1;i<=Q[s-1].a.length;i++)await c.delete(audioUrl(rec,s,i));
+      if(restored(rec)){const l=await caches.open(L2Q_CACHE),url=l2qUrl(rec,s);await l.delete(l2qTiming(rec,s));await l.delete(url);
+        if(lastRestoredAudio?.url===url){URL.revokeObjectURL(lastRestoredAudio.blob);lastRestoredAudio=null}}
+      else for(let i=1;i<=Q[s-1].a.length;i++)await c.delete(audioUrl(rec,s,i));
       if(playPos.downloads?.rec===rec&&playPos.downloads.s===s){delete playPos.downloads;savePlayback()}
       if(dlg.open)dlg.close();await renderDownloads();focusDownloads(S.dlRec?'#dlRecH':'#h-downloads');announce(t('q_dl_rm_done'));updateDlState();
     }catch(e){close();announce(t('play_delete_error'),true)}
@@ -985,7 +1063,10 @@ function renderAbout(P){
    <p><a href="https://mohammadalikamal.github.io/hafiz/privacy.html" target="_blank" rel="noopener">${t('about_priv_link')}</a></p></section>
   <section class="card" aria-labelledby="ab5"><h3 id="ab5">${t('about_src_h')}</h3><p>${t('about_src')}</p>
    <p><a href="https://everyayah.com" target="_blank" rel="noopener">${t('about_src_link')}</a></p>
-   <p><a href="https://creativecommons.org/licenses/by-nc/2.5/ca/" target="_blank" rel="noopener">${t('about_src_license')}</a></p></section>
+   <p><a href="https://creativecommons.org/licenses/by-nc/2.5/ca/" target="_blank" rel="noopener">${t('about_src_license')}</a></p><p>${lang()==='ar'?'التلاوات المُرمّمة من Listen2Quran. التوقيت يحدّد بداية ونهاية كل آية داخل تسجيل السورة.':'Restored recordings are from Listen2Quran. Timing data sets verse boundaries within each surah recording.'}</p>
+   <p><a href="https://listen2quran.app/" target="_blank" rel="noopener">Listen2Quran</a></p>
+   <p><a href="https://quranlab.ai/" target="_blank" rel="noopener" lang="en">Restored with SAWT by Quran-Lab</a></p>
+   <p><a href="https://huggingface.co/Quran-Lab/sawt-v6-pro/blob/main/LICENSE" target="_blank" rel="noopener">SAWT-NC-2.1</a></p></section>
 `;
   const back=()=>{S.about=false;renderSettings();const h=$('#h-settings');h&&h.focus()};
   $('#abBack').onclick=back;
@@ -1068,7 +1149,7 @@ function renderSettings(){
   $('#sVRate').onchange=$('#sVVol').onchange=async()=>{ttsStop();await ttsSay(t('s_vsample'))};
   $('#sRSpeed').oninput=e=>{settings.speed=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.speed)+'×');saveSettings()};
   $('#sRVol').oninput=e=>{settings.rvol=+e.target.value;e.target.setAttribute('aria-valuetext',num(settings.rvol)+'%');saveSettings()};
-  const rSample=async()=>{audioCtx();stopAudio();const src=await srcFor(audioUrl(settings.reciter,1,2));await playSrc(src,+settings.speed||1,rvolNow())};
+  const rSample=async()=>{audioCtx();stopAudio();let m;try{m=await verseMedia(settings.reciter,1,2);await playSrc(m.src,+settings.speed||1,rvolNow(),0,m.range)}catch(e){announce(t('play_error'),true)}finally{m?.cleanup()}};
   $('#sRSpeed').onchange=$('#sRVol').onchange=rSample;$('#sRTest').onclick=rSample;
   $('#sTest').onclick=async()=>{audioCtx();await loadCoachIndex();await coachSay('correct',false)};
   updateSettingsEngine();

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {verseRanges} from '../data/listen-timing.js';
+const old={surah:112,words:[[1,1,700,995],[1,2,995,1400],[2,1,1500,2230]]};
+const compact={surahs:[{s:112,a:[[1,70,[[1,0,30],[2,30,40]]],[2,150,[[1,0,73]]]]}]};
+assert.deepEqual(verseRanges(old,112,2),[[.7,1.4],[1.5,2.23]]);
+assert.deepEqual(verseRanges(compact,112,2),[[.7,1.4],[1.5,2.23]]);
+assert.throws(()=>verseRanges(old,113,2));
+assert.throws(()=>verseRanges(old,112,3));
+assert.throws(()=>verseRanges({surah:112,words:[[1,1,0,999],[1,3,1100,1300],[2,1,1500,2000]]},112,2));
+assert.throws(()=>verseRanges({surah:112,words:[[1,1,0,1300],[2,1,1000,2000]]},112,2));
+console.log('PASS compact and flat timing; wrong surah, missing ayahs and overlapping timing rejected');

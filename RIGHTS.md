@@ -49,6 +49,27 @@ everyayah.com collected and split them into per-ayah files. Hafiz is a
 free, non-commercial app (no price, no ads, no in-app purchases), uses
 the recordings unaltered, and credits everyayah.com in the app.
 
+## Listen2Quran restored audio
+
+The catalog was checked against Listen2Quran's developer catalog at
+https://listen2quraan.pages.dev/api/v1/catalog.json. Hafiz lists only
+Hafs recordings that advertise all 114 surahs with stream and timing,
+and whose 114 archived timing files all pass Hafiz’s checks for ordered,
+complete ayah ranges. Timing coverage is not an acoustic verification
+of every boundary. Unrestored EveryAyah editions stay available.
+Playback uses the published whole-surah M4A and timing metadata to stop
+at ayah boundaries, without editing or bundling recordings. Offline
+storage saves each selected surah and its validated timing data, not a
+second public copy. See https://listen2quran.app/ and the publisher's
+archive https://huggingface.co/datasets/TheGreatQuran/Listen2Quran.
+
+Restored with SAWT by Quran-Lab (https://quranlab.ai/).
+https://huggingface.co/Quran-Lab/sawt-v6-pro/blob/main/LICENSE documents
+SAWT-NC-2.1 and the required attribution. Hafiz is free, has no ads or
+paid features, and labels restored editions. The SAWT license is not an
+independent confirmation of upstream recording rights. Keep this caveat
+open before public distribution; no endorsement is implied.
+
 ## Coach voice prompts
 
 The short coach voice prompts in `coach/*.mp3` were produced for Hafiz
