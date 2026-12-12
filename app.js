@@ -1,5 +1,6 @@
 import {T,reciterName,compareReciters,sortedReciters,DIGITS} from './i18n.js';
 import {audioFor,timingFor,timingBackup,verseRanges} from './data/listen-timing.js';
+import {durationTimeline,locateSurahTime} from './data/playback-timeline.js';
 import {judge,matchCommand,norm,buildSegRef,makeChunker,pageIndex,selectedRange,nextVerse,examSpool,examReport} from './judge.js';
 
 export const VERSION=1;
@@ -9,7 +10,7 @@ const pad3=n=>String(n).padStart(3,'0');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- settings & stats ---------- */
-const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',page:0,plen:1,hlen:'h1',vrate:1,vvol:100,rvol:100};
+const DEF={lang:'auto',coach:'m',deviceVoice:'',control:'touch',strict:'normal',slow:0.6,silence:1.5,sounds:true,btn:'drop',vol:40,perSession:7,reciter:'Minshawy_Murattal_128kbps',display:'both',speed:1,repeat:1,hide:false,surah:1,from:1,count:7,qSurah:1,testOffer:true,len:'v5',mode:'v',page:0,plen:1,hlen:'h1',vrate:1,vvol:100,rvol:100,showVolume:true,showSeek:true};
 let settings=Object.assign({},DEF,JSON.parse(localStorage.getItem('hafiz.settings')||'{}'));
 if(!settings.len){const c=settings.count;settings.len=c===0?'surah':[5,10,15,20].includes(c)?'v'+c:c===3?'v5':c===7?'v5':'v5'}
 const saveSettings=()=>localStorage.setItem('hafiz.settings',JSON.stringify(settings));
@@ -816,19 +817,73 @@ function neighbor(mode,rec,s,d,list=dlList){
 const controls=[['NextSurah','play_next_surah','surah-nav'],['Next','dl_forward','verse-nav','q_next'],['Play','dl_play','primary play-toggle'],['Prev','dl_rewind','verse-nav','q_prev'],['PrevSurah','play_prev_surah','surah-nav']];
 const compact=matchMedia('(max-width:340px)');
 const prefix=mode=>mode==='downloads'?'dl':'q';
+let timelineRequest=null;
+const timelineKey=(mode,rec,s)=>`${mode}:${rec}:${s}`;
+function invalidateTimeline(){timelineRequest?.controller.abort();timelineRequest=null}
+function getDuration(src,signal){return new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(Error('cancelled'));return}
+  const probe=new Audio();probe.preload='metadata';
+  let timer;const done=(value)=>{clearTimeout(timer);signal.removeEventListener('abort',abort);
+    probe.onloadedmetadata=probe.onerror=null;probe.removeAttribute('src');probe.load();
+    if(Number.isFinite(value)&&value>0)resolve(value);else reject(Error('No audio duration'))};
+  const abort=()=>done();signal.addEventListener('abort',abort,{once:true});timer=setTimeout(abort,12500);
+  probe.onloadedmetadata=()=>done(probe.duration);probe.onerror=abort;probe.src=src;
+})}
+async function makeTimeline(mode,rec,s,signal,progress){
+  const offline=mode==='downloads';
+  if(restored(rec)){
+    const ranges=await timedRanges(rec,s,offline),m=await verseMedia(rec,s,1,offline);
+    try{const total=await getDuration(m.src,signal);if(total+.10<ranges.at(-1)[1])throw Error('Timing extends beyond recording');return {ranges,total}}
+    finally{m.cleanup()}
+  }
+  const storageKey=`hafiz.duration-v1.${rec}.${s}`,n=Q[s-1].a.length;
+  try{const ds=JSON.parse(localStorage.getItem(storageKey));if(ds?.length===n){const ranges=durationTimeline(ds);return {ranges,total:ranges.at(-1)[1]}}}catch(e){}
+  let i=0,complete=0;const ds=new Array(n);
+  const scan=async()=>{while(i<n&&!signal.aborted){const j=i++,m=await verseMedia(rec,s,j+1,offline);
+    try{ds[j]=await getDuration(m.src,signal)}finally{m.cleanup()}
+    progress(++complete,n);
+  }};
+  await Promise.all([scan(),scan()]);if(signal.aborted||complete!==n)throw Error('Incomplete timeline');
+  try{localStorage.setItem(storageKey,JSON.stringify(ds))}catch(e){}
+  const ranges=durationTimeline(ds);return {ranges,total:ranges.at(-1)[1]};
+}
+function ensureTimeline(mode){
+  if(!settings.showSeek||S.tab!==mode||!$('#'+prefix(mode)+'Seek'))return;
+  const [rec,s]=target(mode);if(!rec||!s)return;
+  const key=timelineKey(mode,rec,s);if(timelineRequest?.key===key)return;
+  invalidateTimeline();const state={key,controller:new AbortController(),timeline:null,status:'loading',done:0,n:Q[s-1].a.length};timelineRequest=state;
+  makeTimeline(mode,rec,s,state.controller.signal,(done,n)=>{state.done=done;state.n=n;if(timelineRequest===state)updateSeek(mode)})
+    .then(t=>{if(timelineRequest!==state)return;state.timeline=t;state.status='ready';updateSeek(mode)})
+    .catch(()=>{if(timelineRequest!==state)return;state.controller.abort();state.status='error';updateSeek(mode)});
+}
+
 function orderControls(row){const n=row.querySelector('[id$=NextSurah]'),p=row.querySelector('[id$=PrevSurah]');if(!n||!p)return;if(compact.matches){if(n.nextElementSibling!==p)n.after(p)}else if(row.lastElementChild!==p)row.append(p)}
 compact.addEventListener?.('change',()=>document.querySelectorAll('.player-bar .dl-ctl').forEach(orderControls));
 function playerBar(mode,s){const p=prefix(mode);return `<section class="player-bar" aria-label="${t('play_controls')}">
   <div class="jump-row"><label for="${p}Jump">${t('play_jump')}</label><select id="${p}Jump">${verseOptions(s,1)}</select><button id="${p}Go">${t('play_go')}</button></div>
-  <label for="${p}Seek">${t('play_seek')}</label><input id="${p}Seek" type="range" min="0" max="1" step="0.5" value="0" disabled>
+  <div id="${p}SeekWrap"${settings.showSeek?'':' hidden'}><label for="${p}Seek">${t('play_seek')}</label><input id="${p}Seek" type="range" min="0" max="1" step="1" value="0" aria-describedby="${p}SeekStatus" disabled>
+  <span id="${p}SeekStatus" class="small"></span></div>
   <div class="dl-ctl" dir="ltr">${controls.map(([id,key,cls,alt])=>`<button id="${p}${id}" class="${cls}"${alt?` aria-label="${t(alt)}"`:''}>${t(key)}</button>`).join('')}</div>
-  <label for="${p}Vol">${t('s_rvol')}</label><input id="${p}Vol" type="range" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪">
+  <div id="${p}VolWrap"${settings.showVolume?'':' hidden'}><label for="${p}Vol">${t('s_rvol')}</label><input id="${p}Vol" type="range" min="10" max="100" step="10" value="${settings.rvol}" aria-valuetext="${num(settings.rvol)}٪"></div>
   </section>`}
-function updateSeek(mode){const x=$('#'+prefix(mode)+'Seek');if(!x)return;
-  const dur=mediaDuration(),ready=matching(mode)?.media&&pending?.ready&&Number.isFinite(dur)&&dur>0;x.disabled=!ready;
-  if(!ready){x.value=0;x.removeAttribute('aria-valuetext');return}
-  x.max=dur;if(!x.matches(':active'))x.value=mediaPosition();
-  x.setAttribute('aria-valuetext',t('play_seconds',num(Math.round(mediaPosition())),num(Math.round(dur))));
+function updateSeek(mode){const p=prefix(mode),x=$('#'+p+'Seek');if(!x)return;
+  const [rec,s]=target(mode),job=timelineRequest?.key===timelineKey(mode,rec,s)?timelineRequest:null;
+  const time=job?.timeline,st=$('#'+p+'SeekStatus');
+  const msg=job?.status==='error'?t('play_seek_unavailable'):time?'':job?.done?t('play_seek_progress',num(job.done),num(job.n)):t('play_seek_loading');
+  if(st.textContent!==msg)st.textContent=msg;
+  x.disabled=!settings.showSeek||!time;if(!time){x.removeAttribute('aria-valuetext');return}
+  const run=matching(mode),pos=position(mode),i=run?.i??pos.i;
+  const sec=Math.min(time.total,(time.ranges[i]?.[0]||0)+(run?.media&&pending?.ready?mediaPosition():pos.sec||0));
+  x.max=Math.ceil(time.total);if(!x.dataset.adjusting)x.value=Math.round(sec);
+  const chosen=x.dataset.adjusting?+x.value:sec;
+  x.setAttribute('aria-valuetext',t('play_seconds',num(Math.round(chosen)),num(Math.round(time.total))));
+}
+function seekWhole(mode,seconds){
+  const [rec,s]=target(mode),job=timelineRequest;
+  if(job?.key!==timelineKey(mode,rec,s)||!job.timeline)return;
+  const [i,sec]=locateSurahTime(job.timeline.ranges,seconds),run=matching(mode);
+  if(run&&!run.paused){qPlay(mode,i,sec);return}
+  if(run)qStop();remember(mode,rec,s,i,sec);qMark(mode,s,i,false);qUi();
 }
 function playerState(mode){const p=prefix(mode),b=$('#'+p+'Play');if(!b)return;
   const run=matching(mode),[rec,s]=target(mode),i=run?.i??position(mode).i;
@@ -853,9 +908,11 @@ function wirePlayer(mode){const p=prefix(mode),get=id=>$('#'+p+id),play=get('Pla
   get('Next').onclick=()=>qJumpTo(1,mode);get('Prev').onclick=()=>qJumpTo(-1,mode);
   get('NextSurah').onclick=e=>jumpSurah(mode,1,e.currentTarget.id);get('PrevSurah').onclick=e=>jumpSurah(mode,-1,e.currentTarget.id);
   const jump=get('Jump');jump.onchange=()=>{jump.dataset.chosen='1'};get('Go').onclick=()=>{const i=+jump.value-1;delete jump.dataset.chosen;qPlay(mode,i)};
-  get('Seek').oninput=e=>{if(matching(mode)?.media&&pending&&!e.target.disabled)try{A.currentTime=mediaStart()+Math.max(0,Math.min(+e.target.value,mediaDuration()-.05));checkpointPlayback();updateSeek(mode)}catch(e){}};
+  get('Seek').oninput=e=>{e.target.dataset.adjusting='yes';updateSeek(mode)};
+  get('Seek').onchange=e=>{delete e.target.dataset.adjusting;seekWhole(mode,+e.target.value)};
+  get('Seek').onblur=e=>{delete e.target.dataset.adjusting;updateSeek(mode)};
   get('Vol').oninput=e=>{settings.rvol=+e.target.value;saveSettings();if(qrun?.media)setGain(rvolNow());for(const id of ['qVol','dlVol']){const n=$('#'+id);if(n){n.value=settings.rvol;n.setAttribute('aria-valuetext',num(settings.rvol)+'٪')}}};
-  playerState(mode);
+  playerState(mode);ensureTimeline(mode);
 }
 function qUi(){playerState('quran');playerState('downloads')}
 const defaultInterrupt=onInterrupt;
@@ -880,9 +937,9 @@ function qMark(mode,s,i,scroll=true){if(mode==='downloads'){dlMark(i,scroll);ret
 }
 async function cachedAudio(url){try{const r=await(await caches.open(AUDIO_CACHE)).match(url);if(r)return URL.createObjectURL(new Blob([await r.blob()],{type:'audio/mpeg'}))}catch(e){}return null}
 async function playGate(run){while(run.paused&&!run.ended)await new Promise(resolve=>{run.wake=resolve});run.wake=null}
-async function qPlay(mode,start){const [rec,s]=target(mode);if(!rec||!s)return;
+async function qPlay(mode,start,offset=0){const [rec,s]=target(mode);if(!rec||!s)return;
   const p=position(mode);qStop();audioCtx();stopSessionAudio();
-  const run={mode,rec,s,i:start??p.i,sec:start==null?p.sec:0,ended:false,paused:false,media:false,lastAt:0};qrun=run;onInterrupt=qInterrupt;setMediaSession();qUi();
+  const run={mode,rec,s,i:start??p.i,sec:start==null?p.sec:offset,ended:false,paused:false,media:false,lastAt:0};qrun=run;onInterrupt=qInterrupt;setMediaSession();qUi();
   try{for(;;){
     while(run.i<Q[run.s-1].a.length){await playGate(run);if(run.ended)return;
       qMark(mode,run.s,run.i);remember(mode,rec,run.s,run.i,run.sec||0);qUi();
@@ -979,7 +1036,7 @@ function focusDownloads(id){if(S.tab==='downloads')$(id)?.focus()}
 function dlBack(label){return `<div class="download-back"><button id="dlBack" aria-label="${t(label)}"><span class="back-glyph" aria-hidden="true">←</span> ${t(label)}</button></div>`}
 function backDownloads(){
   if(!S.dlRec)return false;
-  if(S.dlPlay){if(qrun?.mode==='downloads')qStop();S.dlPlay=null;renderDownloads().then(()=>focusDownloads('#dlRecH'))}
+  if(S.dlPlay){invalidateTimeline();if(qrun?.mode==='downloads')qStop();S.dlPlay=null;renderDownloads().then(()=>focusDownloads('#dlRecH'))}
   else{S.dlRec=null;renderDownloads().then(()=>focusDownloads('#h-downloads'))}return true;
 }
 function deleteDialog(rec,s,origin){
@@ -1107,6 +1164,8 @@ function renderSettings(){
    <p class="small">${t('s_testbtn_note')}</p>
   </div>
   <div class="card">${disc('gen',t('s_general'),`
+   <div class="row"><label for="sShowSeek"><input id="sShowSeek" class="player-option" type="checkbox" role="switch"${settings.showSeek?' checked':''}> ${t('s_show_seek')}</label></div>
+   <div class="row"><label for="sShowVolume"><input id="sShowVolume" class="player-option" type="checkbox" role="switch"${settings.showVolume?' checked':''}> ${t('s_show_volume')}</label></div>
    <label for="sSlow">${t('s_slow')}</label><select id="sSlow">${[0.4,0.5,0.6,0.7,0.8].map(x=>`<option value="${x}"${x===settings.slow?' selected':''}>${num(x)}×</option>`).join('')}</select>
    <label for="sSil">${t('s_silence')}</label><select id="sSil">${[1,1.5,2,3,4].map(x=>`<option value="${x}"${x===settings.silence?' selected':''}>${num(x)}</option>`).join('')}</select>
    <h4>${t('s_engine')}</h4><p class="small">${t('s_engine_note')}</p>
@@ -1140,6 +1199,11 @@ function renderSettings(){
   $('#sAbout').onclick=()=>{S.about=true;renderSettings();const h=$('#h-about');h&&h.focus()};
   syncTabsA11y();
   const on=(id,f)=>{const n=$(id);if(n)n.onchange=e=>{f(e.target.value);saveSettings()}};
+  for(const [id,key,field] of [['sShowSeek','showSeek','Seek'],['sShowVolume','showVolume','Vol']])$('#'+id).onchange=e=>{
+    settings[key]=e.target.checked;saveSettings();
+    for(const mode of ['quran','downloads']){const wrap=$('#'+prefix(mode)+field+'Wrap');if(wrap)wrap.hidden=!settings[key]}
+    if(key==='showSeek'&&!settings.showSeek)invalidateTimeline();qUi();
+  };
   on('#sLang',v=>{settings.lang=v;applyLang();renderAll()});
   on('#sCoach',v=>settings.coach=v);on('#sDev',v=>settings.deviceVoice=v);on('#sCtl',v=>settings.control=v);on('#sStrict',v=>{settings.strict=v;$('#sStrictNote').textContent=t('s_lv_'+v);announce(t('s_lv_'+v))});on('#sTestOpt',v=>settings.testOffer=v==='1');
   on('#sSlow',v=>settings.slow=+v);on('#sSil',v=>settings.silence=+v);on('#sSnd',v=>settings.sounds=v==='1');on('#sBtn',v=>{settings.btn=v;if(v!=='none')btnSound(v,true)});
@@ -1181,12 +1245,13 @@ function renderAll(){
 function showTab(name,focus){
   if(name!=='tasmii'&&S.tab==='tasmii'&&S.run&&!S.paused){if(S.run.test)act('end');else togglePause()}
   $('#live').textContent='';$('#alert').textContent='';
-  S.tab=name;S.about=false;
+  if(S.tab!==name)invalidateTimeline();S.tab=name;S.about=false;
   const tp=document.querySelector('header.top');if(tp)tp.classList.toggle('nb',name!=='tasmii');
   for(const b of document.querySelectorAll('#tabs [role=tab]')){const on=b.dataset.tab===name;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1}
   for(const p of ['tasmii','quran','downloads','settings'])$('#panel-'+p).hidden=p!==name;
   if(name==='settings')renderSettings();
   if(name==='downloads')renderDownloads().then(()=>{if(focus)focusDownloads('#h-downloads')});
+  if(name==='quran'){if($('#qRec')?.value!==settings.reciter)renderQuran();ensureTimeline(name);updateSeek(name)}
   if(focus){const h=$('#panel-'+name+' h2')||$('#main');if(h){h.tabIndex=-1;h.focus()}}
   syncTabsA11y();
 }

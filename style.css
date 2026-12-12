@@ -120,3 +120,7 @@ body{padding-bottom:calc(var(--tabs-height,76px) + 12px)}
  .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .tabs button{min-height:44px;overflow-wrap:normal;line-height:1.2}
 }
+
+.player-option{width:1.15em;height:1.15em;vertical-align:middle;margin-inline-end:.35em;accent-color:var(--pri)}
+#p-gen label:has(.player-option){display:flex;align-items:center;gap:.35em;min-height:44px;margin-block:2px}
+.player-bar span[id$="SeekStatus"]:empty{display:none}
